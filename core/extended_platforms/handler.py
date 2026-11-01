@@ -11,6 +11,7 @@ import astrbot.api.message_components as Comp
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 
+from ..common.base_mixin import BaseUtilsMixin
 from ..common.paths import get_extended_media_path
 from .downloader import ExtendedDownloadError, ExtendedMediaDownloader
 from .specs import ExtendedPlatform, find_extended_platform
@@ -152,7 +153,20 @@ class ExtendedPlatformsMixin:
                 components.append(await self._video_component_from_path(path))
             else:
                 components.append(Comp.File.fromFileSystem(str(path.resolve())))
-        await event.send(MessageChain(components))
+        if (
+            any(isinstance(c, Comp.Video) for c in components)
+            and any(isinstance(c, Comp.File) for c in components)
+            and event.get_platform_name() == 'aiocqhttp'
+        ):
+            for component in components:
+                await BaseUtilsMixin._send_with_video_fallback(
+                    event, MessageChain([component]), [component]
+                )
+                await asyncio.sleep(0.5)
+        else:
+            await BaseUtilsMixin._send_with_video_fallback(
+                event, MessageChain(components), components
+            )
 
     def _select_sendable_files(self, files: list[Path]) -> list[Path]:
         max_media = max(1, int(getattr(self, 'extended_max_media', 10)))

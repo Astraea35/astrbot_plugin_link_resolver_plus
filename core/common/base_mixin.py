@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 import httpx
 import astrbot.api.message_components as Comp
+from aiocqhttp.exceptions import ActionFailed
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 
@@ -26,6 +27,16 @@ from .paths import (
 )
 
 TASK_NAME_PREFIX = "link-resolver-parse"
+
+
+class _Base64Video(Comp.Video):
+    """Keep Base64 video data intact in normal and forwarded OneBot messages."""
+
+    def toDict(self) -> dict:
+        return {"type": "video", "data": {"file": self.file}}
+
+    async def to_dict(self) -> dict:
+        return self.toDict()
 
 
 class MediaConcurrencyController:
@@ -715,6 +726,74 @@ class BaseUtilsMixin:
         except Exception:
             return component
         return Comp.Video.fromURL(callback_url, cover=getattr(component, "cover", ""), c=getattr(component, "c", 2))
+
+    @staticmethod
+    async def _send_with_video_fallback(event, message: MessageChain, source_media) -> None:
+        """Retry a rejected OneBot video message with its local files encoded as Base64."""
+        try:
+            await event.send(message)
+            return
+        except ActionFailed:
+            if event.get_platform_name() != "aiocqhttp":
+                raise
+            if len(message.chain) > 1 and any(
+                isinstance(item, (Comp.File, Comp.Node, Comp.Nodes))
+                for item in message.chain
+            ):
+                raise
+
+            def videos_in(component):
+                if isinstance(component, Comp.Video):
+                    yield component
+                elif isinstance(component, Comp.Node):
+                    for child in component.content:
+                        yield from videos_in(child)
+                elif isinstance(component, Comp.Nodes):
+                    for child in component.nodes:
+                        yield from videos_in(child)
+
+            videos = [video for item in message.chain for video in videos_in(item)]
+            sources = [
+                item for item in source_media
+                if isinstance(item, (Comp.Video, Path))
+            ]
+            if not videos or len(videos) != len(sources):
+                raise
+
+            paths = []
+            for video, source in zip(videos, sources):
+                if str(video.file).startswith("base64://"):
+                    paths.append(None)
+                    continue
+                source_path = source if isinstance(source, Path) else getattr(source, "path", "")
+                if not source_path or not Path(source_path).is_file():
+                    raise
+                paths.append(Path(source_path))
+            if not any(paths):
+                raise
+
+            path_iter = iter(paths)
+
+            async def replace(component):
+                if isinstance(component, Comp.Video):
+                    path = next(path_iter)
+                    if path is None:
+                        return component
+                    encoded = await asyncio.to_thread(
+                        lambda: base64.b64encode(path.read_bytes()).decode("ascii")
+                    )
+                    return _Base64Video(file=f"base64://{encoded}")
+                if isinstance(component, Comp.Node):
+                    content = [await replace(child) for child in component.content]
+                    return component.copy(update={"content": content})
+                if isinstance(component, Comp.Nodes):
+                    nodes = [await replace(child) for child in component.nodes]
+                    return component.copy(update={"nodes": nodes})
+                return component
+
+            fallback = [await replace(item) for item in message.chain]
+            logger.warning("OneBot rejected video delivery; retrying with Base64")
+            await event.send(MessageChain(fallback))
 
     async def _send_notify(self, event: AstrMessageEvent, text: str) -> str | None:
         if event.get_platform_name() == "telegram":

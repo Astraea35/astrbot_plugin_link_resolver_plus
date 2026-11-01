@@ -329,12 +329,16 @@ class TwitterMixin:
                         component
                     )
                     nodes.nodes.append(Node(uin=sender_uin, content=[merge_component]))
-                await event.send(MessageChain([nodes]))
+                await BaseUtilsMixin._send_with_video_fallback(
+                    event, MessageChain([nodes]), media_components
+                )
             else:
                 direct_component = await self._prepare_component_for_merge_send(
                     media_components[0]
                 )
-                await event.send(MessageChain([direct_component]))
+                await BaseUtilsMixin._send_with_video_fallback(
+                    event, MessageChain([direct_component]), [media_components[0]]
+                )
 
             # 合并转发只包含可直接预览的图片；高质量转码文件通过文件接口单独发送。
             if avif_files_to_send:

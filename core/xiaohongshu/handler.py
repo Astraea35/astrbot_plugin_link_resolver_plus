@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import aiohttp
 
 from astrbot.api import logger
-from astrbot.api.event import AstrMessageEvent
+from astrbot.api.event import AstrMessageEvent, MessageChain
 from astrbot.api.message_components import File, Image, Node, Nodes, Plain, Video
 
 from ..common import (
@@ -20,7 +20,7 @@ from ..common import (
     get_xhs_image_path,
     get_xhs_video_path,
 )
-from ..common.base_mixin import BaseUtilsMixin
+from ..common.base_mixin import BaseUtilsMixin, _Base64Video
 from ..common.file_lifecycle import save_image_file
 from ..common.media import (
     build_image_processing_annotation_text,
@@ -1167,6 +1167,8 @@ class XiaohongshuMixin:
                     try:
                         with open(comp_path, "rb") as vf:
                             b64_data = base64.b64encode(vf.read()).decode("ascii")
+                        if event.get_platform_name() == "aiocqhttp":
+                            return _Base64Video(file=f"base64://{b64_data}")
                         return Video.fromBase64(b64_data)
                     except Exception as e:
                         logger.debug("转码 Live Photo Base64 失败，回退文件路径: %s", e)
@@ -1185,7 +1187,14 @@ class XiaohongshuMixin:
                 merge_component = await self._prepare_component_for_merge_send(component)
                 nodes.nodes.append(Node(uin=sender_uin, content=[merge_component]))
             if nodes.nodes:
-                yield event.chain_result([nodes])
+                if any(isinstance(component, Video) for component in media_components) and (
+                    event.get_platform_name() == "aiocqhttp"
+                ):
+                    await BaseUtilsMixin._send_with_video_fallback(
+                        event, MessageChain([nodes]), media_components
+                    )
+                else:
+                    yield event.chain_result([nodes])
 
             # 实况图短视频在图文合并转发之后，独立逐条发送
             if live_video_components:
@@ -1194,7 +1203,12 @@ class XiaohongshuMixin:
                     try:
                         await asyncio.sleep(1.0)
                         send_comp = _prepare_live_video_for_send(video_comp)
-                        yield event.chain_result([send_comp])
+                        if event.get_platform_name() == "aiocqhttp":
+                            await BaseUtilsMixin._send_with_video_fallback(
+                                event, MessageChain([send_comp]), [video_comp]
+                            )
+                        else:
+                            yield event.chain_result([send_comp])
                     except Exception as exc:
                         logger.warning("⚠️ 发送第 %d 个小红书实况短视频失败: %s", idx + 1, str(exc))
         else:
@@ -1214,7 +1228,12 @@ class XiaohongshuMixin:
                 for idx, video_comp in enumerate(live_video_components):
                     try:
                         send_comp = _prepare_live_video_for_send(video_comp)
-                        yield event.chain_result([send_comp])
+                        if event.get_platform_name() == "aiocqhttp":
+                            await BaseUtilsMixin._send_with_video_fallback(
+                                event, MessageChain([send_comp]), [video_comp]
+                            )
+                        else:
+                            yield event.chain_result([send_comp])
                     except Exception as exc:
                         logger.warning("⚠️ 发送第 %d 个小红书实况短视频失败: %s", idx + 1, str(exc))
                     if idx < len(live_video_components) - 1:
@@ -1225,7 +1244,12 @@ class XiaohongshuMixin:
                         video_component = await self._prepare_component_for_merge_send(
                             component
                         )
-                        yield event.chain_result([video_component])
+                        if event.get_platform_name() == "aiocqhttp":
+                            await BaseUtilsMixin._send_with_video_fallback(
+                                event, MessageChain([video_component]), [component]
+                            )
+                        else:
+                            yield event.chain_result([video_component])
                         break
 
         # 2. 独立后置发送高质量图片转码文件

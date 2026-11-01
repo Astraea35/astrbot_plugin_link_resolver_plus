@@ -31,6 +31,7 @@ from ..common import (
     get_bilibili_thumb_path,
     get_bilibili_video_path,
 )
+from ..common.base_mixin import BaseUtilsMixin
 from ..common.card_renderer import (
     CardData,
     UniversalCardRenderer,
@@ -1136,6 +1137,7 @@ class BilibiliMixin:
 
             if is_multi_page:
                 nodes = Nodes([])
+                sent_video_paths = []
                 sender_uin = self._get_merge_sender_uin(event)
                 header_text = (
                     f"🎬 标题: {title}\n"
@@ -1194,6 +1196,7 @@ class BilibiliMixin:
                         nodes.nodes.append(
                             Node(uin=sender_uin, content=[merge_video_component])
                         )
+                        sent_video_paths.append(video_path)
                     except asyncio.CancelledError:
                         raise
                     except SizeLimitExceeded:
@@ -1224,7 +1227,9 @@ class BilibiliMixin:
                 send_start = time.perf_counter()
                 for path in video_paths:
                     self._assert_video_file_ready(path, source_tag, request_id)
-                await event.send(MessageChain([nodes]))
+                await BaseUtilsMixin._send_with_video_fallback(
+                    event, MessageChain([nodes]), sent_video_paths
+                )
                 timing["send"] = time.perf_counter() - send_start
                 # endregion
 
@@ -1355,14 +1360,18 @@ class BilibiliMixin:
                         source_tag,
                         len(nodes.nodes),
                     )
-                    await event.send(MessageChain([nodes]))
+                    await BaseUtilsMixin._send_with_video_fallback(
+                        event, MessageChain([nodes]), [video_path]
+                    )
                 else:
                     # 非合并转发：只发视频
                     logger.debug("🚀 B站普通消息准备发送%s", source_tag)
                     direct_video_component = await self._prepare_component_for_merge_send(
                         video_component
                     )
-                    await event.send(MessageChain([direct_video_component]))
+                    await BaseUtilsMixin._send_with_video_fallback(
+                        event, MessageChain([direct_video_component]), [video_path]
+                    )
 
                 timing["send"] = time.perf_counter() - send_start
                 # endregion
