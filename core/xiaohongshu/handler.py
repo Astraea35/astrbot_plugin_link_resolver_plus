@@ -20,7 +20,7 @@ from ..common import (
     get_xhs_image_path,
     get_xhs_video_path,
 )
-from ..common.base_mixin import BaseUtilsMixin, _Base64Video
+from ..common.base_mixin import BaseUtilsMixin, _OneBotVideo
 from ..common.file_lifecycle import save_image_file
 from ..common.media import (
     build_image_processing_annotation_text,
@@ -1168,7 +1168,7 @@ class XiaohongshuMixin:
                         with open(comp_path, "rb") as vf:
                             b64_data = base64.b64encode(vf.read()).decode("ascii")
                         if event.get_platform_name() == "aiocqhttp":
-                            return _Base64Video(file=f"base64://{b64_data}")
+                            return _OneBotVideo(file=f"base64://{b64_data}")
                         return Video.fromBase64(b64_data)
                     except Exception as e:
                         logger.debug("转码 Live Photo Base64 失败，回退文件路径: %s", e)

@@ -75,6 +75,37 @@ class TestVideoFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(event.messages), 1)
         self.assertTrue(event.messages[0][0]["data"]["file"].startswith("file:"))
 
+    async def test_napcat_shared_video_keeps_container_uri_and_local_fallback(self):
+        plugin = BaseUtilsMixin()
+        shared = self.video_path.parent / "shared"
+        plugin.napcat_media_share_path = str(shared)
+        plugin.napcat_media_container_path = "/media/astrbot"
+        source = self.video_path.with_name("sample clip.mp4")
+        source.write_bytes(self.video_path.read_bytes())
+
+        with (
+            patch.object(components, "astrbot_config", {"callback_api_base": "http://example:6185"}),
+            patch.object(components.file_token_service, "register_file", new_callable=AsyncMock) as register,
+        ):
+            video = await plugin._video_component_from_path(source)
+            self.assertEqual((shared / source.name).read_bytes(), source.read_bytes())
+            self.assertEqual(await video.convert_to_file_path(), str(source.resolve()))
+            self.assertIs(await plugin._prepare_component_for_merge_send(video), video)
+
+            uri = "file:///media/astrbot/sample%20clip.mp4"
+            expected = "base64://" + base64.b64encode(source.read_bytes()).decode()
+            direct = FakeEvent([rejected()])
+            await plugin._send_with_video_fallback(direct, MessageChain([video]), [video])
+            self.assertEqual(direct.messages[0][0]["data"]["file"], uri)
+            self.assertEqual(direct.messages[1][0]["data"]["file"], expected)
+
+            forward = FakeEvent([rejected()])
+            nodes = Nodes([Node(content=[video])])
+            await plugin._send_with_video_fallback(forward, MessageChain([nodes]), [video])
+            self.assertEqual(forward.messages[0]["messages"][0]["data"]["content"][0]["data"]["file"], uri)
+            self.assertEqual(forward.messages[1]["messages"][0]["data"]["content"][0]["data"]["file"], expected)
+            register.assert_not_awaited()
+
     async def test_rejected_video_retries_with_base64_even_with_callback(self):
         event = FakeEvent([rejected()])
         fake_service = type(

@@ -29,14 +29,18 @@ from .paths import (
 TASK_NAME_PREFIX = "link-resolver-parse"
 
 
-class _Base64Video(Comp.Video):
-    """Keep Base64 video data intact in normal and forwarded OneBot messages."""
+class _OneBotVideo(Comp.Video):
+    """Pass a NapCat file URI or Base64 video directly to OneBot."""
 
     def toDict(self) -> dict:
         return {"type": "video", "data": {"file": self.file}}
 
     async def to_dict(self) -> dict:
         return self.toDict()
+
+    async def convert_to_file_path(self) -> str:
+        # Other adapters and Base64 retries still need the original local file.
+        return self.path or await super().convert_to_file_path()
 
 
 class MediaConcurrencyController:
@@ -698,9 +702,10 @@ class BaseUtilsMixin:
     async def _video_component_from_path(self, video_path: Path) -> Comp.Video:
         file_ref = await self._prepare_napcat_media_path(video_path)
         if getattr(self, "napcat_media_container_path", ""):
-            # fromFileSystem() resolves paths on the Windows AstrBot host. Keep the
-            # Linux file URI intact so the remote NapCat container resolves it.
-            return Comp.Video.fromURL(f"file://{file_ref}")
+            return _OneBotVideo(
+                file=PurePosixPath(file_ref).as_uri(),
+                path=str(video_path.resolve()),
+            )
         return Comp.Video.fromFileSystem(file_ref)
 
     def _get_merge_sender_uin(self, event: AstrMessageEvent) -> str:
@@ -711,7 +716,7 @@ class BaseUtilsMixin:
         return str(event.get_self_id())
 
     async def _prepare_component_for_merge_send(self, component: Comp.BaseMessageComponent) -> Comp.BaseMessageComponent:
-        if not isinstance(component, Comp.Video):
+        if not isinstance(component, Comp.Video) or isinstance(component, _OneBotVideo):
             return component
         file_ref = str(getattr(component, "file", "") or "").strip()
         if not file_ref or file_ref.startswith(("http://", "https://", "base64://")):
@@ -782,7 +787,7 @@ class BaseUtilsMixin:
                     encoded = await asyncio.to_thread(
                         lambda: base64.b64encode(path.read_bytes()).decode("ascii")
                     )
-                    return _Base64Video(file=f"base64://{encoded}")
+                    return _OneBotVideo(file=f"base64://{encoded}")
                 if isinstance(component, Comp.Node):
                     content = [await replace(child) for child in component.content]
                     return component.copy(update={"content": content})

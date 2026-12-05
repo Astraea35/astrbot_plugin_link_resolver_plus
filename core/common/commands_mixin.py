@@ -9,29 +9,26 @@ from bilibili_api.login_v2 import QrCodeLogin, QrCodeLoginEvents
 
 import astrbot.api.message_components as Comp
 from astrbot.api import logger
-from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.event import AstrMessageEvent
 
 from .paths import get_bili_cookies_file
 
 
 class CommandsMixin:
-    """用户指令过滤器 Mixin (@filter.command)"""
+    """用户指令的处理逻辑，由 main.py 注册。"""
 
-    @filter.command('开启解析')
     async def cmd_enable_session_parser(self, event: AstrMessageEvent):
         if not self._set_session_enabled(event, True):
             yield event.plain_result('会话级解析开关未启用，请在插件设置中开启。')
             return
         yield event.plain_result('✅ 当前会话已开启链接解析。')
 
-    @filter.command('关闭解析')
     async def cmd_disable_session_parser(self, event: AstrMessageEvent):
         if not self._set_session_enabled(event, False):
             yield event.plain_result('会话级解析开关未启用，请在插件设置中开启。')
             return
         yield event.plain_result('⏸️ 当前会话已关闭链接解析；发送“开启解析”可恢复。')
 
-    @filter.command('解析状态')
     async def cmd_session_parser_status(self, event: AstrMessageEvent):
         if not getattr(self, 'session_control_enabled', True):
             yield event.plain_result('会话级解析开关未启用，当前解析状态由全局平台设置决定。')
@@ -40,16 +37,6 @@ class CommandsMixin:
         yield event.plain_result(f'当前会话的链接解析：{status}。')
 
     # region 进度查询命令
-    @filter.command("小红书进度")
-    async def cmd_query_xhs_progress_1(self, event: AstrMessageEvent):
-        async for res in self._do_query_xhs_progress(event):
-            yield res
-
-    @filter.command("解析进度")
-    async def cmd_query_xhs_progress_2(self, event: AstrMessageEvent):
-        async for res in self._do_query_xhs_progress(event):
-            yield res
-
     async def cmd_query_xhs_progress_3(self, event: AstrMessageEvent):
         async for res in self._do_query_xhs_progress(event):
             yield res
@@ -86,7 +73,6 @@ class CommandsMixin:
     # endregion
 
     # region B站扫码登录
-    @filter.command("扫码登录B站")
     async def cmd_qrcode_login_bilibili(self, event: AstrMessageEvent):
         try:
             yield event.plain_result("🔄 正在生成 B站 扫码登录二维码，请稍候...")
@@ -99,7 +85,6 @@ class CommandsMixin:
             
             qr_pic = qr_login.get_qrcode_picture()
             qr_url = qr_pic.url
-            logger.info("📱 B站扫码登录二维码URL: %s", qr_url)
             
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
@@ -153,7 +138,6 @@ class CommandsMixin:
     # endregion
 
     # region B站手动下载
-    @filter.command("下载B站")
     async def cmd_download_bili(self, event: AstrMessageEvent):
         text = event.message_str.strip()
         for prefix in ("下载B站", "下载b站", "下载bilibili", "下载Bilibili"):

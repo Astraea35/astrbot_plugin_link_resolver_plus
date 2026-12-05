@@ -36,7 +36,7 @@ from .core.extended_platforms.handler import ExtendedPlatformsMixin
     "astrbot_plugin_link_resolver_plus",
     "Astraea35",
     "多平台解析下载 + AI升图 + AVIF压缩",
-    "1.10.4",
+    "1.10.8",
 )
 class LinkResolverPlugin(
     ConfigMixin,
@@ -108,6 +108,8 @@ class LinkResolverPlugin(
     @filter.regex(BILI_MESSAGE_PATTERN, priority=10)
     async def handle_bili_video(self, event: AstrMessageEvent):
         self._refresh_config()
+        if event.is_at_or_wake_command and re.match(r"^\s*下载B站(?:\s|$)", event.message_str):
+            return  # The explicit download command handles this message.
         if self._has_json_component(event) or not self._can_process_event(event, 'B站'):
             return
         if not self.bili_enable_auto_download:
@@ -268,6 +270,44 @@ class LinkResolverPlugin(
                 await self._recall_notify(event, notify_id)
 
         await self._process_extended_urls(event, unique_links, is_from_card=True)
+
+    # AstrBot binds handlers declared in the plugin entry module.
+    @filter.command("开启解析")
+    async def cmd_enable_session_parser(self, event: AstrMessageEvent):
+        async for result in super().cmd_enable_session_parser(event):
+            yield result
+
+    @filter.command("关闭解析")
+    async def cmd_disable_session_parser(self, event: AstrMessageEvent):
+        async for result in super().cmd_disable_session_parser(event):
+            yield result
+
+    @filter.command("解析状态")
+    async def cmd_session_parser_status(self, event: AstrMessageEvent):
+        async for result in super().cmd_session_parser_status(event):
+            yield result
+
+    @filter.command("小红书进度")
+    async def cmd_query_xhs_progress_1(self, event: AstrMessageEvent):
+        async for result in self._do_query_xhs_progress(event):
+            yield result
+
+    @filter.command("解析进度")
+    async def cmd_query_xhs_progress_2(self, event: AstrMessageEvent):
+        async for result in self._do_query_xhs_progress(event):
+            yield result
+
+    @filter.command("扫码登录B站")
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    async def cmd_qrcode_login_bilibili(self, event: AstrMessageEvent):
+        async for result in super().cmd_qrcode_login_bilibili(event):
+            yield result
+
+    @filter.command("下载B站")
+    async def cmd_download_bili(self, event: AstrMessageEvent):
+        self._refresh_config()
+        async for result in super().cmd_download_bili(event):
+            yield result
 
     @filter.regex(r"^/?升图(?:\s+.*|\[CQ:.*)?$", priority=100)
     async def handle_image_tool_upscale(self, event: AstrMessageEvent):
