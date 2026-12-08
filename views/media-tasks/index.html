@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>媒体处理任务</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>媒体处理任务</h1>
+        <p id="summary" role="status">正在读取任务…</p>
+      </div>
+      <button id="refresh" type="button">刷新</button>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <div class="filters">
+      <label>平台 <select id="platform"><option value="">全部平台</option></select></label>
+      <label>状态 <select id="status"><option value="">全部状态</option></select></label>
+      <label>阶段 <select id="stage"><option value="">全部阶段</option></select></label>
+    </div>
+    <div class="workspace">
+      <section aria-label="任务列表">
+        <p id="empty" hidden></p>
+        <ul id="tasks"></ul>
+      </section>
+      <section aria-labelledby="detail-title" class="panel">
+        <h2 id="detail-title">任务详情</h2>
+        <div id="detail">选择任务查看阶段和结果。</div>
+      </section>
+    </div>
+    <section aria-labelledby="platform-title" class="platforms">
+      <h2 id="platform-title">平台状态</h2>
+      <p>需要更新 B站登录时，请在聊天中使用管理员命令「扫码登录B站」。</p>
+      <ul id="platforms"></ul>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -15,6 +15,7 @@ from ..common import (
     get_douyin_video_path,
 )
 from ..common.base_mixin import BaseUtilsMixin
+from ..common.media_tasks import current_task, deliver_media, tracked_media
 from ..common.file_lifecycle import save_image_file
 from ..common.media import (
     build_image_processing_annotation_text,
@@ -258,6 +259,7 @@ class DouyinMixin:
                 await asyncio.to_thread(cover_path.unlink, missing_ok=True)
 
     # region 抖音处理
+    @tracked_media("douyin")
     async def _process_douyin(
         self, event: AstrMessageEvent, target_link: str, is_from_card: bool = False
     ):
@@ -286,6 +288,7 @@ class DouyinMixin:
 
         target_link = (target_link or "").strip()
 
+        task = current_task()
         source_tag = "(来自卡片)" if is_from_card else ""
         request_id = uuid.uuid4().hex[:8]
         await self._send_reaction_emoji(event, source_tag)
@@ -365,6 +368,8 @@ class DouyinMixin:
         timing["parse"] = time.perf_counter() - parse_start
 
         if result is None:
+            if task:
+                task.fail(last_error)
             logger.error(
                 "❌ 抖音解析最终失败%s: %s, 解析耗时=%.2fs",
                 source_tag,
@@ -401,6 +406,9 @@ class DouyinMixin:
 
         # region 下载阶段
         download_start = time.perf_counter()
+        if task:
+            task.done()
+            task.begin("download", len(image_urls) + len(dynamic_urls) if image_urls or dynamic_urls else 1)
 
         if image_urls or dynamic_urls:
             logger.debug(
@@ -422,6 +430,8 @@ class DouyinMixin:
                         candidates, request_id
                     )
                     media_paths.append(image_path)
+                    if task:
+                        task.done()
                     media_components.append(
                         Image.fromFileSystem(str(image_path.resolve()))
                     )
@@ -436,6 +446,8 @@ class DouyinMixin:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    if task:
+                        task.fail(exc)
                     failed_images += 1
                     logger.warning(
                         "⚠️ 抖音图片下载失败%s [%d/%d]: %s",
@@ -458,6 +470,8 @@ class DouyinMixin:
                         candidates, request_id
                     )
                     media_paths.append(video_path)
+                    if task:
+                        task.done()
                     media_components.append(
                         await self._video_component_from_path(video_path)
                     )
@@ -472,6 +486,8 @@ class DouyinMixin:
                 except asyncio.CancelledError:
                     raise
                 except SizeLimitExceeded:
+                    if task:
+                        task.fail(reason="size")
                     failed_dynamics += 1
                     logger.warning(
                         "⚠️ 抖音动图视频超过大小限制%s [%d/%d]",
@@ -480,6 +496,8 @@ class DouyinMixin:
                         len(dynamic_urls),
                     )
                 except Exception as exc:
+                    if task:
+                        task.fail(exc)
                     failed_dynamics += 1
                     logger.warning(
                         "⚠️ 抖音动图视频下载失败%s [%d/%d]: %s",
@@ -565,6 +583,8 @@ class DouyinMixin:
                     result.video_urls or [result.video_url], request_id
                 )
                 media_paths.append(video_path)
+                if task:
+                    task.done()
                 media_components.append(await self._video_component_from_path(video_path))
                 logger.debug(
                     "📥 抖音视频下载成功%s: size=%.2fMB, 耗时=%.2fs",
@@ -575,6 +595,8 @@ class DouyinMixin:
             except asyncio.CancelledError:
                 raise
             except SizeLimitExceeded:
+                if task:
+                    task.fail(reason="size")
                 logger.warning(
                     "⚠️ 抖音视频超过大小限制%s (%dMB)",
                     source_tag,
@@ -582,6 +604,8 @@ class DouyinMixin:
                 )
                 return
             except Exception as exc:
+                if task:
+                    task.fail(exc)
                 logger.error("❌ 抖音视频下载失败%s: %s", source_tag, str(exc))
                 return
 
@@ -640,6 +664,9 @@ class DouyinMixin:
 
         # region 发送阶段
         send_start = time.perf_counter()
+        if task:
+            task.outputs = (len(media_components) if enable_merge_send else 1) + len(avif_files_to_send)
+            task.begin("send", task.outputs)
 
         if enable_merge_send:
             # 合并转发：摘要 + 媒体
@@ -665,8 +692,10 @@ class DouyinMixin:
             logger.debug(
                 "🚀 抖音合并消息准备发送%s: 节点数=%d", source_tag, len(nodes.nodes)
             )
-            await BaseUtilsMixin._send_with_video_fallback(
-                event, MessageChain([nodes]), media_components
+            await deliver_media(
+                BaseUtilsMixin._send_with_video_fallback(
+                    event, MessageChain([nodes]), media_components
+                ), len(media_components),
             )
         else:
             # 非合并转发（仅视频笔记可能走到这里）：只发送单独视频
@@ -678,8 +707,10 @@ class DouyinMixin:
             direct_component = await self._prepare_component_for_merge_send(
                 media_components[0]
             )
-            await BaseUtilsMixin._send_with_video_fallback(
-                event, MessageChain([direct_component]), [media_components[0]]
+            await deliver_media(
+                BaseUtilsMixin._send_with_video_fallback(
+                    event, MessageChain([direct_component]), [media_components[0]]
+                ),
             )
 
         # 合并转发只包含可直接预览的图片；高质量转码文件通过文件接口单独发送。
@@ -687,7 +718,7 @@ class DouyinMixin:
             logger.info("📁 抖音准备独立发送 %d 个图片转码文件", len(avif_files_to_send))
         for avif_file in avif_files_to_send:
             try:
-                if not await self._send_file_via_api(event, avif_file):
+                if not await deliver_media(self._send_file_via_api(event, avif_file)):
                     logger.warning("⚠️ 抖音独立发送图片转码文件失败: %s", avif_file.name)
             except Exception as exc:
                 logger.warning("⚠️ 抖音独立发送图片转码文件失败 (%s): %s", avif_file.name, str(exc))

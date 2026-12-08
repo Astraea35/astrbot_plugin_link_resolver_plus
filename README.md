@@ -121,8 +121,8 @@ Telegram 的解析说明默认使用文字，实际图片和视频保留媒体�
 
 ### 通用 AI 升图与编码配置 (`general_settings`)
 
-* `upscayl_bin_path` (string): Upscayl 可执行文件路径，默认 `C:/Program Files/Upscayl/resources/bin/upscayl-bin.exe`。留空或路径不可用时自动使用插件 `resources/bin/upscayl-bin.exe`。
-* `upscayl_models_path` (string): Upscayl 模型目录，默认 `C:/Program Files/Upscayl/resources/models`。留空或路径不可用时自动使用插件 `resources/models`。
+* `upscayl_bin_path` (string): Upscayl 可执行文件路径，默认 `%ProgramFiles%/Upscayl/resources/bin/upscayl-bin.exe`。留空或路径不可用时自动使用插件 `resources/bin/upscayl-bin.exe`。
+* `upscayl_models_path` (string): Upscayl 模型目录，默认 `%ProgramFiles%/Upscayl/resources/models`。留空或路径不可用时自动使用插件 `resources/models`。
 * `upscayl_double_pass` (bool): 是否启用 Pass1 -> Pass2 双重升图，默认 `true`。
 * `upscayl_scale` (int): 单次升图倍率，支持 `1-4` 倍，默认 `2` 倍。
 * `low_quality_threshold` (int): 低质量图片像素阈值，默认 `2160px`。
@@ -188,7 +188,7 @@ Telegram 的解析说明默认使用文字，实际图片和视频保留媒体�
 
 FFmpeg：需安装系统环境变量中，或在配置项 ffmpeg_bin_path 中指定绝对路径。
 
-Upscayl：若使用旧模型或 AVV3，请安装 Upscayl 官方客户端；默认会自动寻找 `C:/Program Files/Upscayl/...`，也可使用插件 `resources` 中的运行器与模型。
+Upscayl：若使用旧模型或 AVV3，请安装 Upscayl 官方客户端。默认会在 Windows 程序目录寻找 Upscayl，也可使用插件 `resources` 中的运行器与模型。
 
 配套资源：将发布包中的 `resources.zip` 解压到插件根目录，最终应存在 `resources/bin`、`resources/models`、`resources/span_models`、`resources/animejanai_models` 和 `resources/licenses`。首次启动时，AnimeJaNai 权重会自动迁移到实例目录的 `models/animejanai`；该目录与 `core`、`venv` 并列，插件和 AstrBot 实例更新都不会覆盖其中的权重。SPAN 与 AVV3 可直接使用；Windows 上 AnimeJaNai 使用内置 DirectML 运行器。
 

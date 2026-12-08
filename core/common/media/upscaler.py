@@ -361,8 +361,8 @@ class UpscaylUpscaler:
                 else str(persistent_models_dir),
             )
         return (
-            str(getattr(self.plugin, "upscayl_bin_path", "C:/Program Files/Upscayl/resources/bin/upscayl-bin.exe")),
-            str(getattr(self.plugin, "upscayl_models_path", "C:/Program Files/Upscayl/resources/models")),
+            str(getattr(self.plugin, "upscayl_bin_path", "") or ""),
+            str(getattr(self.plugin, "upscayl_models_path", "") or ""),
         )
 
     def _build_command(

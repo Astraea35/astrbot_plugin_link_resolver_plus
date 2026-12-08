@@ -140,7 +140,7 @@
 ## 📦 备份归档
 
 **完整项目备份（保留）**：
-- 路径：`C:\Users\Administrator\.astrbot_launcher\instances\81380def-5792-474b-80ae-f8994ce85134\core\data\plugins\astrbot_plugin_link_resolver_backup_20260727_163311`
+- 位置：原安装实例的本地备份目录
 - 说明：原版 v1.0.0 → v1.0.10 首次更新时创建的完整备份，包含旧版 main.py、handler.py 以及全部配置
 - 用途：回滚参考 / 下次更新原版时对照差异
 

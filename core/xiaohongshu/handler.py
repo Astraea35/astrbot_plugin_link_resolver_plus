@@ -1,10 +1,12 @@
 # region 导入
 import asyncio
 import base64
+import os
 import re
 import shutil
 import time
 import uuid
+from contextlib import aclosing
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -26,6 +28,7 @@ from ..common.media import (
     build_image_processing_annotation_text,
     format_image_processing_annotation,
 )
+from ..common.media_tasks import current_task, deliver_media, media_step, tracked_media
 from . import (
     XHS_HEADERS,
     XiaohongshuParseError,
@@ -119,6 +122,9 @@ class XiaohongshuMixin:
         last_error: Exception | None = None
         size_limit_error: SizeLimitExceeded | None = None
         for index, url in enumerate(candidates):
+            task = current_task()
+            if task:
+                task.begin("download")
             try:
                 size_mb = await self._estimate_total_size_mb(
                     url, None, headers=self._xhs_download_headers(referer)
@@ -142,9 +148,10 @@ class XiaohongshuMixin:
                     retries=max(1, int(getattr(self, "retry_count", 3))),
                 )
                 if getattr(self, "xhs_remove_watermark", True):
-                    output_path = await self._remove_xhs_watermark_if_needed(
-                        output_path, request_id
-                    )
+                    with media_step("transcode"):
+                        output_path = await self._remove_xhs_watermark_if_needed(
+                            output_path, request_id
+                        )
                 return output_path
             except asyncio.CancelledError:
                 raise
@@ -182,14 +189,14 @@ class XiaohongshuMixin:
 
         ffmpeg_bin = getattr(self, "ffmpeg_bin_path", "ffmpeg") or "ffmpeg"
         if not shutil.which(ffmpeg_bin):
-            for candidate in (
-                r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
-                r"C:\ffmpeg\bin\ffmpeg.exe",
-            ):
-                if Path(candidate).is_file():
-                    ffmpeg_bin = candidate
+            roots = (os.environ.get("ProgramFiles"), os.environ.get("SystemDrive"))
+            for root in roots:
+                if root and (candidate := Path(f"{root.rstrip('/\\')}/ffmpeg/bin/ffmpeg.exe")).is_file():
+                    ffmpeg_bin = str(candidate)
                     break
             else:
+                if (task := current_task()) is not None:
+                    task.fail()
                 logger.debug("未找到可用 FFmpeg，跳过小红书视频去水印")
                 return video_path
 
@@ -207,6 +214,8 @@ class XiaohongshuMixin:
 
             match = re.search(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})", stderr_text)
             if not match:
+                if (task := current_task()) is not None:
+                    task.fail()
                 logger.warning("⚠️ 无法获取小红书视频分辨率，跳过水印去除: %s", video_path.name)
                 return video_path
 
@@ -275,6 +284,8 @@ class XiaohongshuMixin:
                 and delogo_path.exists()
                 and delogo_path.stat().st_size > 0
             ):
+                if (task := current_task()) is not None:
+                    task.done()
                 try:
                     await asyncio.to_thread(delogo_path.replace, video_path)
                     logger.info(
@@ -292,6 +303,8 @@ class XiaohongshuMixin:
                     await asyncio.to_thread(video_path.unlink, missing_ok=True)
                     return delogo_path
             else:
+                if (task := current_task()) is not None:
+                    task.fail()
                 logger.warning(
                     "⚠️ FFmpeg 小红书视频去水印失败 (exit %d)，保留原视频", proc.returncode
                 )
@@ -299,6 +312,8 @@ class XiaohongshuMixin:
                     await asyncio.to_thread(delogo_path.unlink, missing_ok=True)
                 return video_path
         except Exception as exc:
+            if (task := current_task()) is not None:
+                task.fail(exc)
             logger.warning("⚠️ 小红书视频去水印异常，保留原视频: %s", str(exc))
             if delogo_path.exists():
                 await asyncio.to_thread(delogo_path.unlink, missing_ok=True)
@@ -706,10 +721,6 @@ class XiaohongshuMixin:
         metadata_context=None,
         classification_hint=None,
     ):
-        task_info = getattr(self, "current_task_info", None)
-        if task_info is not None:
-            task_info["current_img"] = index
-
         prepare_metadata = getattr(self, "_prepare_image_metadata", None)
         if prepare_metadata:
             await prepare_metadata(image_path, metadata_context)
@@ -757,15 +768,17 @@ class XiaohongshuMixin:
     # endregion
 
     # region 小红书处理
+    @tracked_media("xhs")
     async def _process_xhs(
         self, event: AstrMessageEvent, target_link: str, is_from_card: bool = False
     ):
         media_paths: list[Path] = []
         try:
-            async for result in XiaohongshuMixin._process_xhs_inner(
+            async with aclosing(XiaohongshuMixin._process_xhs_inner(
                 self, event, target_link, is_from_card, media_paths
-            ):
-                yield result
+            )) as results:
+                async for result in results:
+                    yield result
         finally:
             if media_paths:
                 await self.cleanup_files(media_paths, [])
@@ -786,10 +799,7 @@ class XiaohongshuMixin:
         source_tag = "(来自卡片)" if is_from_card else ""
         request_id = uuid.uuid4().hex[:8]
 
-        self.current_task_info = {
-            "title": "", "user": "", "current_img": 0, "total_img": 0,
-            "stage": "Downloading", "percent": "0.0%", "start_time": time.time()
-        }
+        task = current_task()
 
         await self._send_reaction_emoji(event, source_tag)
         target_link = (target_link or "").strip()
@@ -813,7 +823,7 @@ class XiaohongshuMixin:
                 break
             except asyncio.CancelledError:
                 logger.info("♻️ 小红书解析任务已中断%s", source_tag)
-                return
+                raise
             except XiaohongshuParseError as exc:
                 last_error = exc
                 if attempt < retry_count and self._is_retryable_xhs_exception(exc):
@@ -825,6 +835,8 @@ class XiaohongshuMixin:
                     await asyncio.sleep(wait_time)
                     continue
                 logger.error("❌ 小红书解析失败%s: %s", source_tag, str(exc))
+                if task:
+                    task.fail(exc)
                 return
             except Exception as exc:
                 last_error = exc
@@ -837,6 +849,8 @@ class XiaohongshuMixin:
                     await asyncio.sleep(wait_time)
                     continue
                 logger.error("❌ 小红书解析异常%s: %s", source_tag, str(exc))
+                if task:
+                    task.fail(exc)
                 return
 
         if result is None:
@@ -857,6 +871,8 @@ class XiaohongshuMixin:
         if not result.video_url and not result.image_urls:
             logger.warning("⚠️ 小红书未找到可下载的媒体%s: %s", source_tag, target_link)
             return
+        if task:
+            task.done()
 
         media_components: list[object] = []
         image_paths: list[Path] = []
@@ -867,6 +883,8 @@ class XiaohongshuMixin:
         download_start = time.perf_counter()
 
         if result.video_url:
+            if task:
+                task.begin("download", 1)
             try:
                 video_path = await self._download_xhs_video(
                     result.video_urls or [result.video_url],
@@ -874,6 +892,9 @@ class XiaohongshuMixin:
                     referer=result.source_url,
                 )
                 media_paths.append(video_path)
+                if task:
+                    task.begin("download")
+                    task.done()
                 media_components.append(await self._video_component_from_path(video_path))
                 cover_url = result.cover_url or (result.image_urls[0] if result.image_urls else None)
                 if cover_url:
@@ -885,14 +906,22 @@ class XiaohongshuMixin:
                     except Exception as exc:
                         logger.warning("⚠️ 小红书封面下载失败%s: %s", source_tag, str(exc))
             except SizeLimitExceeded:
+                if task:
+                    task.fail(reason="size")
                 logger.warning("⚠️ 小红书视频大小超过限制%s (%dMB)", source_tag, self.max_video_size_mb)
                 return
             except Exception as exc:
+                if task:
+                    task.fail(exc)
                 logger.error("❌ 小红书视频下载失败%s: %s", source_tag, str(exc))
                 return
         elif result.image_urls:
             image_urls = result.image_urls[: self.xhs_max_media]
             file_ids = result.file_ids[: self.xhs_max_media] if result.file_ids else []
+            enable_live_video = getattr(self, "xhs_enable_live_photo_video", True)
+            live_photo_urls = getattr(result, "live_photo_urls", []) if enable_live_video else []
+            if task:
+                task.begin("download", len(image_urls) + sum(bool(url) for url in live_photo_urls))
             if getattr(self, "xhs_concurrent_download", False):
                 async def _download_one(i: int, url: str):
                     file_id = file_ids[i] if i < len(file_ids) else None
@@ -909,8 +938,12 @@ class XiaohongshuMixin:
                             referer=result.source_url,
                         )
                         media_paths.append(path)
+                        if task:
+                            task.done()
                         return (i, path, None)
                     except Exception as exc:
+                        if task:
+                            task.fail(exc)
                         return (i, None, exc)
 
                 dl_results = await asyncio.gather(*[_download_one(i, url) for i, url in enumerate(image_urls)])
@@ -939,14 +972,16 @@ class XiaohongshuMixin:
                         image_paths.append(image_path)
                         media_paths.append(image_path)
                         media_components.append(Image.fromFileSystem(str(image_path.resolve())))
+                        if task:
+                            task.done()
                     except Exception as exc:
+                        if task:
+                            task.fail(exc)
                         failed_images += 1
                         logger.warning("⚠️ 小红书图片下载失败%s [%d/%d]: %s", source_tag, i + 1, len(image_urls), str(exc))
 
             # 🚀【新增】：下载并挂载 Live Photo 实况图 MP4 视频文件
-            enable_live_video = getattr(self, "xhs_enable_live_photo_video", True)
-            live_photo_urls = getattr(result, "live_photo_urls", [])
-            if enable_live_video and live_photo_urls:
+            if live_photo_urls:
                 for i, live_url in enumerate(live_photo_urls):
                     if live_url:
                         try:
@@ -962,25 +997,22 @@ class XiaohongshuMixin:
                                 referer=result.source_url,
                             )
                             media_paths.append(live_video_path)
+                            if task:
+                                task.begin("download")
+                                task.done()
                             media_components.append(
                                 await self._video_component_from_path(live_video_path)
                             )
                             logger.info("🎬 成功下载第 %d 张图的 Live Photo 视频: %s", i + 1, live_video_path.name)
                         except Exception as exc:
+                            if task:
+                                task.fail(exc)
                             logger.warning("⚠️ 第 %d 张图的 Live Photo 视频下载失败: %s", i + 1, str(exc))
 
         timing["download"] = time.perf_counter() - download_start
 
-        if self.current_task_info is not None:
-            self.current_task_info["title"] = result.title or "Unknown"
-            self.current_task_info["user"] = result.author or "Unknown"
-            self.current_task_info["total_img"] = len(image_paths)
-            self.current_task_info["current_img"] = 0
-
         # 后处理（AI 升图与图片转码）
         if image_paths and not result.video_url:
-            self.current_task_info["stage"] = "Post-processing"
-            self.current_task_info["percent"] = "0.0%"
             upscale_annotations = []
             processing_timings = []
             processed_results = []
@@ -999,6 +1031,8 @@ class XiaohongshuMixin:
                 and is_auto_model
                 and classifier is not None
             ):
+                if task:
+                    task.begin("classify", len(image_paths))
                 classification_hints = await classifier.classify_many(image_paths)
 
             for i, img_path in enumerate(image_paths):
@@ -1155,6 +1189,22 @@ class XiaohongshuMixin:
             live_video_components = [c for c in media_components if isinstance(c, Video)]
             media_components = [c for c in media_components if not isinstance(c, Video)]
 
+        if task:
+            total = len(media_components) + len(live_video_components) + len(avif_files_to_send)
+            task.outputs = total
+            task.begin("send", total)
+
+        async def _send_result(components, media_count=0):
+            if is_from_card:
+                if media_count:
+                    await deliver_media(event.send(MessageChain(components)), media_count)
+                else:
+                    await event.send(MessageChain(components))
+            else:
+                if task and media_count:
+                    task.handed_to_astrbot(media_count)
+                yield event.chain_result(components)
+
         def _prepare_live_video_for_send(video_comp: Video) -> Video:
             comp_file = getattr(video_comp, "file", "") or ""
             comp_path = getattr(video_comp, "path", "") or ""
@@ -1172,7 +1222,7 @@ class XiaohongshuMixin:
                         return Video.fromBase64(b64_data)
                     except Exception as e:
                         logger.debug("转码 Live Photo Base64 失败，回退文件路径: %s", e)
-                # 同机 NapCat：纠正 Windows 下 file:///C:/ 路径为绝对文件路径避免 ENOENT
+                # 同机 NapCat：将 Windows 文件 URI 转为本机路径，避免 ENOENT
                 if comp_file.startswith("file:///"):
                     return Video(file=str(Path(comp_path).resolve()), path=comp_path)
             return video_comp
@@ -1190,11 +1240,15 @@ class XiaohongshuMixin:
                 if any(isinstance(component, Video) for component in media_components) and (
                     event.get_platform_name() == "aiocqhttp"
                 ):
-                    await BaseUtilsMixin._send_with_video_fallback(
+                    await deliver_media(BaseUtilsMixin._send_with_video_fallback(
                         event, MessageChain([nodes]), media_components
-                    )
+                    ), len(media_components))
                 else:
-                    yield event.chain_result([nodes])
+                    try:
+                        async for response in _send_result([nodes], len(media_components)):
+                            yield response
+                    except Exception as exc:
+                        logger.warning("⚠️ 发送小红书合并结果失败: %s", exc)
 
             # 实况图短视频在图文合并转发之后，独立逐条发送
             if live_video_components:
@@ -1204,21 +1258,27 @@ class XiaohongshuMixin:
                         await asyncio.sleep(1.0)
                         send_comp = _prepare_live_video_for_send(video_comp)
                         if event.get_platform_name() == "aiocqhttp":
-                            await BaseUtilsMixin._send_with_video_fallback(
+                            await deliver_media(BaseUtilsMixin._send_with_video_fallback(
                                 event, MessageChain([send_comp]), [video_comp]
-                            )
+                            ))
                         else:
-                            yield event.chain_result([send_comp])
+                            async for response in _send_result([send_comp], 1):
+                                yield response
                     except Exception as exc:
                         logger.warning("⚠️ 发送第 %d 个小红书实况短视频失败: %s", idx + 1, str(exc))
         else:
             if is_image_post:
                 if summary_text:
-                    yield event.chain_result([Plain(summary_text)])
+                    try:
+                        async for response in _send_result([Plain(summary_text)]):
+                            yield response
+                    except Exception as exc:
+                        logger.warning("⚠️ 发送小红书摘要失败: %s", exc)
                 # 逐条发送图片
                 for i, component in enumerate(media_components):
                     try:
-                        yield event.chain_result([component])
+                        async for response in _send_result([component], 1):
+                            yield response
                     except Exception as exc:
                         logger.warning("⚠️ 逐条发送小红书图片 [%d/%d] 失败: %s", i + 1, len(media_components), str(exc))
                     if i < len(media_components) - 1 or live_video_components:
@@ -1229,11 +1289,12 @@ class XiaohongshuMixin:
                     try:
                         send_comp = _prepare_live_video_for_send(video_comp)
                         if event.get_platform_name() == "aiocqhttp":
-                            await BaseUtilsMixin._send_with_video_fallback(
+                            await deliver_media(BaseUtilsMixin._send_with_video_fallback(
                                 event, MessageChain([send_comp]), [video_comp]
-                            )
+                            ))
                         else:
-                            yield event.chain_result([send_comp])
+                            async for response in _send_result([send_comp], 1):
+                                yield response
                     except Exception as exc:
                         logger.warning("⚠️ 发送第 %d 个小红书实况短视频失败: %s", idx + 1, str(exc))
                     if idx < len(live_video_components) - 1:
@@ -1245,18 +1306,19 @@ class XiaohongshuMixin:
                             component
                         )
                         if event.get_platform_name() == "aiocqhttp":
-                            await BaseUtilsMixin._send_with_video_fallback(
+                            await deliver_media(BaseUtilsMixin._send_with_video_fallback(
                                 event, MessageChain([video_component]), [component]
-                            )
+                            ))
                         else:
-                            yield event.chain_result([video_component])
+                            async for response in _send_result([video_component], 1):
+                                yield response
                         break
 
         # 2. 独立后置发送高质量图片转码文件
         if avif_files_to_send:
             for avif_file in avif_files_to_send:
                 try:
-                    await self._send_file_via_api(event, avif_file)
+                    await deliver_media(self._send_file_via_api(event, avif_file))
                 except Exception as e:
                     logger.warning("⚠️ 独立发送图片转码文件失败 (%s): %s", avif_file.name, str(e))
 
@@ -1292,8 +1354,9 @@ class XiaohongshuMixin:
         if not links:
             return
         try:
-            async for result in self._process_xhs(event, links[0], is_from_card=False):
-                yield result
+            async with aclosing(self._process_xhs(event, links[0], is_from_card=False)) as results:
+                async for result in results:
+                    yield result
         except asyncio.CancelledError:
             logger.info("♻️ 小红书解析任务已中断")
             return

@@ -16,6 +16,9 @@ from .core.common.commands_mixin import CommandsMixin
 from .core.common.font_manager import install_managed_fonts
 from .core.common.media import HybridImageClassifier, MediaEncoder, RemoteWorkerClient, UpscaylUpscaler
 from .core.common.image_tool_mixin import ImageToolMixin
+from .core.common.media_tasks import MediaTaskStore
+from .core.common.paths import get_media_task_history_file
+from .core.common.task_page import TaskPageMixin
 from .core.douyin import DOUYIN_MESSAGE_PATTERN, DouyinExtractor
 from .core.douyin.handler import DouyinMixin
 from .core.twitter import TWITTER_MESSAGE_PATTERN, TwitterExtractor
@@ -36,13 +39,14 @@ from .core.extended_platforms.handler import ExtendedPlatformsMixin
     "astrbot_plugin_link_resolver_plus",
     "Astraea35",
     "多平台解析下载 + AI升图 + AVIF压缩",
-    "1.10.8",
+    "1.11.0",
 )
 class LinkResolverPlugin(
     ConfigMixin,
     BaseUtilsMixin,
     CommandsMixin,
     ImageToolMixin,
+    TaskPageMixin,
     BilibiliMixin,
     DouyinMixin,
     XiaohongshuMixin,
@@ -57,7 +61,6 @@ class LinkResolverPlugin(
         self.config = config or context.get_config()
 
         # 初始化任务进度与解耦的媒体管道
-        self.current_task_info = None
         self.remote_worker = RemoteWorkerClient(self)
         self.upscaler = UpscaylUpscaler(self)
         self.encoder = MediaEncoder(self)
@@ -82,6 +85,8 @@ class LinkResolverPlugin(
 
     async def initialize(self) -> None:
         self._refresh_config()
+        self.media_tasks = MediaTaskStore(get_media_task_history_file())
+        self._register_task_page_api()
         classifier = getattr(self, "image_classifier", None)
         if classifier is not None:
             classifier.start_background_download()
@@ -96,6 +101,8 @@ class LinkResolverPlugin(
         )
 
     async def terminate(self) -> None:
+        if hasattr(self, "media_tasks"):
+            self.media_tasks.closed = True
         classifier = getattr(self, "image_classifier", None)
         if classifier is not None:
             await classifier.shutdown(timeout=10.0)

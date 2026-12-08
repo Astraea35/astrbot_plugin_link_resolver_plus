@@ -2,6 +2,7 @@ import base64
 import hashlib
 import re
 import time
+from contextlib import aclosing
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -17,6 +18,7 @@ from .media.annotations import (
 )
 from .media.classifier import ClassificationResult
 from .media.upscaler import UPSCAYL_MODEL_NAME_MAP
+from .media_tasks import current_task, deliver_media, tracked_media
 from .paths import get_cache_path
 
 
@@ -246,7 +248,8 @@ class ImageToolMixin:
         if configured_model not in ("auto", "None", "") and "自动" not in configured:
             return configured_model, f"手动指定({configured_model})"
 
-        self.current_task_info["stage"] = "CV 图片类型检测中"
+        if (task := current_task()) is not None:
+            task.begin("classify")
         _, image_type, recommended_model = await self.upscaler.check_is_low_quality(
             input_path,
             threshold=getattr(self, "low_quality_threshold", 2160),
@@ -290,29 +293,24 @@ class ImageToolMixin:
             yield event.plain_result(f"请发送图片或引用包含图片的消息后发送 /{command}。")
             return
 
+        async with aclosing(self._process_tool_images(event, urls, argument, upscale)) as results:
+            async for result in results:
+                yield result
+
+    @tracked_media("image_tool")
+    async def _process_tool_images(self, event, urls, argument, upscale):
         self.image_tool_waiting = getattr(self, "image_tool_waiting", 0) + 1
         acquired = False
-        task_info = None
+        task = current_task()
         try:
             total_images = len(urls)
-            if getattr(self, "current_task_info", None) is None:
-                task_info = {
-                    "title": "图片工具",
-                    "user": str(event.get_sender_name() or event.get_sender_id()),
-                    "current_img": 0,
-                    "total_img": total_images,
-                    "stage": "下载图片",
-                    "percent": "0.0%",
-                    "start_time": time.time(),
-                }
-                self.current_task_info = task_info
+            if task:
+                task.done()
+                task.begin("download", total_images)
 
             download_start = time.perf_counter()
             downloaded_images: list[tuple[str, Path]] = []
             for i, url in enumerate(urls, start=1):
-                if task_info:
-                    task_info["current_img"] = i
-                    task_info["stage"] = f"下载图片 ({i}/{total_images})"
                 logger.info("📥 图片工具下载开始 [%d/%d]", i, total_images)
                 try:
                     input_path = await self._download_tool_image(url)
@@ -325,7 +323,11 @@ class ImageToolMixin:
                         time.perf_counter() - download_start,
                     )
                     downloaded_images.append((url, input_path))
+                    if task:
+                        task.done()
                 except Exception as exc:
+                    if task:
+                        task.fail(exc)
                     logger.warning("⚠️ 图片工具下载失败 [%d/%d]: %s", i, total_images, exc)
 
             if not downloaded_images:
@@ -347,6 +349,8 @@ class ImageToolMixin:
             preselected_metadata: dict[Path, tuple[str | None, str]] = {}
             classifier = getattr(self, "image_classifier", None)
             if automatic_model and classifier is not None:
+                if task:
+                    task.begin("classify")
                 paths = [path for _, path in downloaded_images]
                 classifications = await classifier.classify_many(paths)
                 for path, classification in zip(paths, classifications):
@@ -366,39 +370,28 @@ class ImageToolMixin:
                 if any(model is not None for model, _ in preselected_metadata.values()):
                     await classifier.release_before_upscale()
 
+            if task:
+                task.begin("queue", 1)
             async with self.media_whole_job:
                 acquired = True
                 self.image_tool_waiting = max(0, self.image_tool_waiting - 1)
                 total_imgs = len(downloaded_images)
-                if task_info is None or getattr(self, "current_task_info", None) is not task_info:
-                    task_info = {
-                        "title": downloaded_images[0][1].name,
-                        "user": str(event.get_sender_name() or event.get_sender_id()),
-                        "current_img": 0,
-                        "total_img": total_imgs,
-                        "stage": "准备图片处理",
-                        "percent": "0.0%",
-                        "start_time": time.time(),
-                    }
-                    self.current_task_info = task_info
+                if task:
+                    task.done()
 
                 annotations: list[str] = []
                 processing_timings: list[dict[str, float]] = []
                 send_failed_count = 0
 
                 for i, (url, input_path) in enumerate(downloaded_images, start=1):
-                    task_info["title"] = input_path.name
-                    task_info["current_img"] = i
-                    task_info["total_img"] = total_imgs
-                    task_info["stage"] = f"准备图片处理 ({i}/{total_imgs})"
-                    task_info["percent"] = "0.0%"
-
                     result_path = input_path
                     was_upscaled = False
                     image_type = "未检测"
                     target_model = None
                     upscaled_path = None
                     if upscale:
+                        if task:
+                            task.begin("classify")
                         width, height = self._image_dimensions(input_path)
                         resolution_limit = getattr(
                             self, "image_tool_upscayl_max_resolution", 3840
@@ -452,9 +445,10 @@ class ImageToolMixin:
                         logger.error("图片转码失败 [%d/%d]: %s", i, total_imgs, input_path.name)
                         continue
 
-                    task_info["stage"] = f"发送文件 ({i}/{total_imgs})"
-                    task_info["percent"] = "100.0%"
-                    if not await self._send_file_via_api(event, compressed_path):
+                    if task:
+                        task.outputs += 1
+                        task.begin("send", total_imgs)
+                    if not await deliver_media(self._send_file_via_api(event, compressed_path)):
                         send_failed_count += 1
                         logger.warning("文件发送失败 [%d/%d]: %s", i, total_imgs, compressed_path.name)
 
@@ -482,13 +476,13 @@ class ImageToolMixin:
                 if annotation_text:
                     yield event.plain_result(annotation_text)
         except Exception as exc:
+            if task and not task.stages[task.stage]["failed"]:
+                task.fail(exc)
             logger.error("Image tool command failed: %s", exc)
             yield event.plain_result(f"图片处理失败：{exc}")
         finally:
             if not acquired:
                 self.image_tool_waiting = max(0, getattr(self, "image_tool_waiting", 1) - 1)
-            if task_info is not None and getattr(self, "current_task_info", None) is task_info:
-                self.current_task_info = None
 
     async def cmd_image_tool_upscale(self, event: AstrMessageEvent):
         yield event.plain_result("已加入图片处理队列，正在执行 AI 升图和图片转码。")

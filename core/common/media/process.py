@@ -3,6 +3,7 @@ import asyncio
 import re
 import time
 from astrbot.api import logger
+from ..media_tasks import current_task
 
 
 async def monitor_process_percentage(
@@ -26,6 +27,8 @@ async def monitor_process_percentage(
 
     interval = max(1, min(100, int(getattr(plugin_instance, "progress_report_interval", 1))))
     last_logged_pct = -999.0
+    task = current_task()
+    stage = task.stage if task else ""
     has_percentage = False  # 是否检测到百分比信号
     heartbeat_stop = asyncio.Event()
     error_lines: list[str] = []
@@ -49,16 +52,7 @@ async def monitor_process_percentage(
                     continue
 
                 last_heartbeat_sec = elapsed_sec
-                task_info = getattr(plugin_instance, "current_task_info", None)
-                if task_info is not None:
-                    task_info["stage"] = stage_prefix
-                    task_info["percent"] = f"已处理 {elapsed_sec}s"
-                    logger.info(
-                        "%s [%s] 已耗时 %ds",
-                        stage_prefix,
-                        task_info.get("current_img", "?"),
-                        elapsed_sec,
-                    )
+                logger.info("%s 已耗时 %ds", stage_prefix, elapsed_sec)
         except asyncio.CancelledError:
             raise
 
@@ -115,19 +109,15 @@ async def monitor_process_percentage(
                             except ValueError:
                                 pass
 
-                    task_info = getattr(plugin_instance, "current_task_info", None)
-
                     # 🚀 分支 A：带百分比模式 (AI 生图 / 视频转码)
                     if pct_val is not None:
                         has_percentage = True  # 标记当前任务有百分比，完全屏蔽纯秒数打点
                         elapsed_sec = int(time.time() - start_time)
-                        if task_info is not None:
-                            task_info["stage"] = stage_prefix
-                            task_info["percent"] = f"{pct_val:.1f}% ({elapsed_sec}s)"
-
-                            if abs(pct_val - last_logged_pct) >= interval or pct_val == 100.0 or last_logged_pct < 0:
-                                logger.info("%s [%s] %.1f%% (已耗时 %ds)", stage_prefix, task_info.get("current_img", "?"), pct_val, elapsed_sec)
-                                last_logged_pct = pct_val
+                        if task:
+                            task.progress(stage, pct_val)
+                        if abs(pct_val - last_logged_pct) >= interval or pct_val == 100.0 or last_logged_pct < 0:
+                            logger.info("%s %.1f%% (已耗时 %ds)", stage_prefix, pct_val, elapsed_sec)
+                            last_logged_pct = pct_val
 
             except asyncio.TimeoutError:
                 # The independent heartbeat task handles elapsed-time reporting.

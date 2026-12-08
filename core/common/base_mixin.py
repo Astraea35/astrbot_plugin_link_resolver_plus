@@ -19,6 +19,7 @@ from astrbot.api.event import AstrMessageEvent, MessageChain
 
 from .exceptions import SizeLimitExceeded
 from .media import ClassificationResult, ImageMetadataStore, monitor_process_percentage
+from .media_tasks import current_task, media_step
 from .paths import (
     get_extended_media_path,
     get_xhs_card_path,
@@ -867,15 +868,16 @@ class BaseUtilsMixin:
                         await call_action('upload_group_file', group_id=int(group_id), file=base64_uri, name=file_name)
                     else:
                         user_id = event.get_sender_id()
-                        if user_id:
-                            await call_action('upload_private_file', user_id=int(user_id), file=base64_uri, name=file_name)
+                        if not user_id:
+                            raise ValueError("缺少私聊接收方")
+                        await call_action('upload_private_file', user_id=int(user_id), file=base64_uri, name=file_name)
                     logger.info("📁 图片转码文件已通过 Base64 API 成功发送: %s (%.1fKB)", file_name, len(file_bytes) / 1024)
                     return True
                 except Exception as e_api:
                     logger.warning("⚠️ 通过 Base64 API 发送文件失败，改用 MessageChain 降级发送: %s", str(e_api))
 
             # 2. 降级方案：使用 MessageChain (从 astrbot.api.event 正确导入)
-            await event.send(MessageChain([Comp.File.fromFileSystem(str(file_path.resolve()))]))
+            await event.send(MessageChain([Comp.File(name=file_name, file=str(file_path.resolve()))]))
             logger.info("📁 图片转码文件已通过 MessageChain 降级发送: %s", file_name)
             return True
 
@@ -957,12 +959,6 @@ class BaseUtilsMixin:
             if not need_upscale or recommended_model is None:
                 return image_path, False, img_type, recommended_model, 0.0
 
-            if getattr(self, "current_task_info", None) is None:
-                self.current_task_info = {
-                    "title": image_path.stem, "user": "用户", "current_img": 1, "total_img": 1,
-                    "stage": "🎨 AI 升图中", "percent": "0.0%", "start_time": time.time()
-                }
-
             upscale_start = time.perf_counter()
             classifier = getattr(self, "image_classifier", None)
             if classifier is not None:
@@ -985,6 +981,8 @@ class BaseUtilsMixin:
                     return upscaled_path, True, img_type, recommended_model, upscale_duration
         except Exception as e:
             logger.warning("⚠️ AI 升图处理异常: %s", str(e))
+            if (task := current_task()) is not None:
+                task.fail(e)
         return image_path, False, "未检测", None, 0.0
 
     async def _ai_upscale_platform_image(self, image_path, request_id, enable_flag, threshold_attr, model_attr=None):
@@ -1037,11 +1035,6 @@ class BaseUtilsMixin:
         upscaled_path: Path | None = None
 
         if force_upscale_model is not None:
-            task_info = getattr(self, "current_task_info", None)
-            if task_info is not None:
-                task_info["stage"] = f"AI 升图处理中 ({force_upscale_model})"
-                task_info["percent"] = "0.0%"
-
             async def _run_forced_upscale() -> None:
                 nonlocal current_path, upscaled_path, was_upscaled
                 candidate_path = await self.upscaler.upscale_image(
@@ -1069,58 +1062,63 @@ class BaseUtilsMixin:
                     was_upscaled = True
 
             upscale_start = time.perf_counter()
-            if manage_lock:
-                async with self.ai_upscale_slot:
+            with media_step("classify") as task:
+                if manage_lock:
+                    async with self.ai_upscale_slot:
+                        await _run_forced_upscale()
+                else:
                     await _run_forced_upscale()
-            else:
-                await _run_forced_upscale()
+                if task:
+                    task.done() if was_upscaled else task.fail()
             processing_timing['ai_upscale'] = time.perf_counter() - upscale_start
         elif auto_upscale is not None:
             enable_attr, threshold_attr, model_attr = auto_upscale
             if getattr(self, enable_attr, True):
-                (
-                    current_path,
-                    was_upscaled,
-                    image_type,
-                    target_model,
-                    upscale_duration,
-                ) = await self._ai_upscale_platform_image_with_metadata(
-                    current_path,
-                    request_id,
-                    enable_attr,
-                    threshold_attr,
-                    model_attr,
-                    classification_hint,
-                    auto_upscale_decision,
-                )
+                with media_step("classify") as task:
+                    (
+                        current_path,
+                        was_upscaled,
+                        image_type,
+                        target_model,
+                        upscale_duration,
+                    ) = await self._ai_upscale_platform_image_with_metadata(
+                        current_path,
+                        request_id,
+                        enable_attr,
+                        threshold_attr,
+                        model_attr,
+                        classification_hint,
+                        auto_upscale_decision,
+                    )
+                    if task:
+                        task.done()
                 processing_timing['ai_upscale'] = upscale_duration
                 if was_upscaled:
                     upscaled_path = current_path
 
         if compress_avif:
             transcode_start = time.perf_counter()
-            task_info = getattr(self, "current_task_info", None)
-            if task_info is not None:
-                task_info["stage"] = "图片转码处理中"
-                task_info["percent"] = "0.0%"
-
-            if generate_preview:
-                if manage_lock:
-                    avif_path, preview_path = await self._convert_to_avif_with_preview(
-                        current_path, request_id
-                    )
-                else:
-                    avif_path, preview_path = await self.encoder.convert_to_avif_with_preview(
-                        current_path, request_id
-                    )
-            else:
-                if manage_lock:
+            with media_step("transcode") as task:
+                if generate_preview:
+                    if manage_lock:
+                        avif_path, preview_path = await self._convert_to_avif_with_preview(
+                            current_path, request_id
+                        )
+                    else:
+                        avif_path, preview_path = await self.encoder.convert_to_avif_with_preview(
+                            current_path, request_id
+                        )
+                elif manage_lock:
                     avif_path = await self._ffmpeg_compress_av1(current_path, request_id)
                 else:
                     avif_path = await self.encoder.compress_avif(current_path, request_id)
 
-            if avif_path is not None and avif_path != current_path:
-                current_path = avif_path
+                if avif_path is not None and avif_path != current_path:
+                    current_path = avif_path
+                    if task:
+                        task.done()
+                elif task:
+                    task.fail()
             processing_timing['transcode'] = time.perf_counter() - transcode_start
         else:
             preview_path = current_path
@@ -1169,6 +1167,8 @@ class BaseUtilsMixin:
             is_auto = model_setting in ("自动 (CV特征识别)", "auto") or "Auto" in str(model_setting)
             classifier = getattr(self, "image_classifier", None)
             if getattr(self, enable_attr, True) and is_auto and classifier is not None:
+                if (task := current_task()) is not None:
+                    task.begin("classify", len(image_paths))
                 classification_hints = await classifier.classify_many(image_paths)
                 threshold = getattr(self, threshold_attr, 1080)
                 for index, image_path in enumerate(image_paths):

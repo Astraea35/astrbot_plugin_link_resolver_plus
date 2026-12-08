@@ -12,6 +12,7 @@ from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
 
 from .paths import get_bili_cookies_file
+from .media_tasks import PLATFORMS, STAGES
 
 
 class CommandsMixin:
@@ -46,30 +47,24 @@ class CommandsMixin:
             yield res
 
     async def _do_query_xhs_progress(self, event: AstrMessageEvent):
-        task_info = getattr(self, "current_task_info", None)
-        if not task_info:
+        store = getattr(self, "media_tasks", None)
+        tasks = store.list(session=event.unified_msg_origin) if store is not None else []
+        if not tasks:
             yield event.plain_result("🟢 当前没有正在执行的解析、生图或转码任务。")
             return
 
-        title = task_info.get("title", "媒体图集")
-        user = task_info.get("user", "未知用户")
-        curr = task_info.get("current_img", 0)
-        total = task_info.get("total_img", 0)
-        stage = task_info.get("stage", "处理中")
-        percent = task_info.get("percent", "0.0%")
-        elapsed = int(time.time() - task_info.get("start_time", time.time()))
-
-        msg = (
-            f"⚙️ 媒体处理进度清单：\n"
-            f"━━━━━━━━━━━━━━━\n"
-            f"📌 任务标题：{title}\n"
-            f"👤 发起用户：{user}\n"
-            f"🖼️ 处理进度：[图片 {curr}/{total}]\n"
-            f"🔄 当前阶段：{stage}\n"
-            f"📊 阶段进度：{percent}\n"
-            f"⏱️ 总计耗时：{elapsed} 秒"
-        )
-        yield event.plain_result(msg)
+        lines = ["⚙️ 当前会话的媒体处理进度"]
+        for task in tasks[:10]:
+            phase = task["stages"][task["stage"]]
+            detail = f"{STAGES[task['stage']]} · 已用 {int(phase['elapsed'])} 秒"
+            if phase["total"] is not None:
+                detail += f" · 已完成 {phase['completed']}/{phase['total']}"
+            if phase["percent"] is not None:
+                detail += f" · 当前项目 {phase['percent']:.1f}%"
+            lines.append(f"{PLATFORMS[task['platform']]} #{task['id'][:8]} · {detail}")
+        if len(tasks) > 10:
+            lines.append(f"另有 {len(tasks) - 10} 个任务，可在管理面板查看。")
+        yield event.plain_result("\n".join(lines))
     # endregion
 
     # region B站扫码登录
@@ -116,6 +111,7 @@ class CommandsMixin:
                             f".bilibili.com\tTRUE\t/\tFALSE\t{expire_ts}\tDedeUserID\t{credential.dedeuserid}",
                         ]
                         cookies_file.write_text("\n".join(cookie_lines), encoding="utf-8")
+                        self._observe_bili_login("logged_in", "B站扫码确认")
                         yield event.plain_result(
                             f"✅ B站扫码登录成功！\n"
                             f"📄 Cookie 已保存至: {cookies_file.name}\n"

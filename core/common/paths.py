@@ -48,6 +48,10 @@ def get_cache_path() -> Path:
     return _ensure_dir(_get_data_dir() / "cache")
 
 
+def get_media_task_history_file() -> Path:
+    return _get_data_dir() / "media_tasks.json"
+
+
 def get_cookies_path() -> Path:
     """获取 Cookies 目录"""
     return _ensure_dir(_get_data_dir() / "cookies")

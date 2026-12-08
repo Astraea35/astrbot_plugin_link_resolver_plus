@@ -32,6 +32,7 @@ from ..common import (
     get_bilibili_video_path,
 )
 from ..common.base_mixin import BaseUtilsMixin
+from ..common.media_tasks import current_task, deliver_media, media_step, tracked_media
 from ..common.card_renderer import (
     CardData,
     UniversalCardRenderer,
@@ -714,7 +715,10 @@ class BilibiliMixin:
                 await self._download_stream(
                     audio_url, temp_audio, cookies, max_bytes, headers=_BILI_HEADERS
                 )
-                await self._merge_av(temp_video, temp_audio, output_path)
+                with media_step("transcode") as task:
+                    await self._merge_av(temp_video, temp_audio, output_path)
+                    if task:
+                        task.done()
             except asyncio.CancelledError:
                 await self._cleanup_download_artifacts(
                     bvid,
@@ -1006,6 +1010,7 @@ class BilibiliMixin:
     # endregion
 
     # region B站主处理
+    @tracked_media("bili")
     async def _process_bili_video(
         self, event: AstrMessageEvent, ref: VideoRef, is_from_card: bool = False
     ):
@@ -1016,6 +1021,7 @@ class BilibiliMixin:
         if not self.bili_enabled:
             return
 
+        task = current_task()
         source_tag = "(来自卡片)" if is_from_card else ""
         request_id = uuid.uuid4().hex[:8]
         logger.debug(
@@ -1029,6 +1035,16 @@ class BilibiliMixin:
         cookies = self._load_cookies()
         credential = self._build_credential(cookies)
         cookie_status = await self._check_cookie_status(cookies)
+        observe_login = getattr(self, "_observe_bili_login", None)
+        if observe_login:
+            if cookie_status.is_login:
+                observe_login("logged_in", "B站登录接口")
+            elif cookie_status.message in ("not login", "code=-101"):
+                observe_login("needs_login", "B站登录接口")
+            elif not cookies:
+                observe_login("needs_login", "本机无可读取的 B站 凭证")
+            else:
+                observe_login("unknown", "B站登录接口未能确认")
         logger.debug(
             "🍪 Cookie检测%s: 登录=%s, 会员=%s, vipType=%s, 状态=%s",
             source_tag,
@@ -1054,8 +1070,10 @@ class BilibiliMixin:
                 info = await self._get_video_info(video_obj, source_tag)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
                 # 错误日志已在 _get_video_info 中输出
+                if task:
+                    task.fail(exc)
                 return
             timing["parse"] = time.perf_counter() - parse_start
             # endregion
@@ -1130,10 +1148,15 @@ class BilibiliMixin:
                         title[:30],
                     )
                     event.set_result(event.plain_result("视频太长了你自己看去"))
+                    if task:
+                        task.fail(reason="size")
                     return
 
             # region 下载阶段
             download_start = time.perf_counter()
+            if task:
+                task.done()
+                task.begin("download", len(page_indexes) if is_multi_page else 1)
 
             if is_multi_page:
                 nodes = Nodes([])
@@ -1153,6 +1176,8 @@ class BilibiliMixin:
                 nodes.nodes.append(Node(uin=sender_uin, content=[Plain(header_text)]))
 
                 for idx in page_indexes:
+                    if task:
+                        task.begin("download")
                     page_info = pages[idx] if idx < len(pages) else {}
                     page_title = page_info.get("part") or title
                     page_duration = page_info.get("duration") or duration_seconds
@@ -1170,6 +1195,9 @@ class BilibiliMixin:
                             video_path, source_tag, request_id
                         )
                         video_paths.append(video_path)
+                        if task:
+                            task.begin("download")
+                            task.done()
                         page_elapsed = time.perf_counter() - page_start
                         logger.debug(
                             "✅ B站分P下载成功%s [%d/%d]: size=%.2fMB, 画质=%s, 耗时=%.2fs",
@@ -1200,6 +1228,8 @@ class BilibiliMixin:
                     except asyncio.CancelledError:
                         raise
                     except SizeLimitExceeded:
+                        if task:
+                            task.fail(reason="size")
                         nodes.nodes.append(
                             Node(
                                 uin=sender_uin,
@@ -1207,6 +1237,8 @@ class BilibiliMixin:
                             )
                         )
                     except Exception as exc:
+                        if task and task.stage != "transcode":
+                            task.fail(exc)
                         logger.error("❌ 视频下载失败%s: %s", source_tag, str(exc))
                         if self.error_notify_mode == "报错":
                             error_text = f"❌ 分P {idx + 1} 下载失败: {str(exc)}"
@@ -1227,9 +1259,15 @@ class BilibiliMixin:
                 send_start = time.perf_counter()
                 for path in video_paths:
                     self._assert_video_file_ready(path, source_tag, request_id)
-                await BaseUtilsMixin._send_with_video_fallback(
-                    event, MessageChain([nodes]), sent_video_paths
-                )
+                if sent_video_paths:
+                    if task:
+                        task.outputs = len(sent_video_paths)
+                        task.begin("send", task.outputs)
+                    await deliver_media(BaseUtilsMixin._send_with_video_fallback(
+                        event, MessageChain([nodes]), sent_video_paths
+                    ), len(sent_video_paths))
+                else:
+                    await event.send(MessageChain([nodes]))
                 timing["send"] = time.perf_counter() - send_start
                 # endregion
 
@@ -1271,6 +1309,9 @@ class BilibiliMixin:
                     video_path, source_tag, request_id
                 )
                 video_paths.append(video_path)
+                if task:
+                    task.begin("download")
+                    task.done()
                 logger.debug(
                     "✅ B站视频下载成功%s: size=%.2fMB, 画质=%s, 耗时=%.2fs",
                     source_tag,
@@ -1281,9 +1322,13 @@ class BilibiliMixin:
             except asyncio.CancelledError:
                 raise
             except SizeLimitExceeded:
+                if task:
+                    task.fail(reason="size")
                 event.set_result(event.plain_result("我没流量了, 看不了那么大的视频"))
                 return
             except Exception as exc:
+                if task and task.stage != "transcode":
+                    task.fail(exc)
                 logger.error("❌ 视频下载失败%s: %s", source_tag, str(exc))
                 if self.error_notify_mode == "报错":
                     event.set_result(event.plain_result(f"❌ 视频下载失败: {str(exc)}"))
@@ -1330,6 +1375,9 @@ class BilibiliMixin:
 
             # region 发送阶段
             send_start = time.perf_counter()
+            if task:
+                task.outputs = 1
+                task.begin("send", 1)
 
             try:
                 self._assert_video_file_ready(video_path, source_tag, request_id)
@@ -1360,18 +1408,18 @@ class BilibiliMixin:
                         source_tag,
                         len(nodes.nodes),
                     )
-                    await BaseUtilsMixin._send_with_video_fallback(
+                    await deliver_media(BaseUtilsMixin._send_with_video_fallback(
                         event, MessageChain([nodes]), [video_path]
-                    )
+                    ))
                 else:
                     # 非合并转发：只发视频
                     logger.debug("🚀 B站普通消息准备发送%s", source_tag)
                     direct_video_component = await self._prepare_component_for_merge_send(
                         video_component
                     )
-                    await BaseUtilsMixin._send_with_video_fallback(
+                    await deliver_media(BaseUtilsMixin._send_with_video_fallback(
                         event, MessageChain([direct_video_component]), [video_path]
-                    )
+                    ))
 
                 timing["send"] = time.perf_counter() - send_start
                 # endregion
@@ -1402,6 +1450,8 @@ class BilibiliMixin:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                if task and not task.stages["send"]["failed"] and not task.stages["send"]["completed"]:
+                    task.fail(exc)
                 logger.error("❌ 视频发送失败%s: %s", source_tag, str(exc))
                 if self.error_notify_mode == "报错":
                     event.set_result(event.plain_result(f"❌ 视频发送失败: {str(exc)}"))
@@ -1409,7 +1459,7 @@ class BilibiliMixin:
                     event.set_result(event.plain_result("❌ 视频发送失败"))
         except asyncio.CancelledError:
             logger.info("♻️ B站解析任务已中断%s", source_tag)
-            return
+            raise
         finally:
             if video_paths or thumbnail_paths:
                 await self.cleanup_files(video_paths, thumbnail_paths)

@@ -1,4 +1,5 @@
 # core/common/config_mixin.py
+import os
 import re
 import shutil
 from pathlib import Path
@@ -30,8 +31,8 @@ from ..extended_platforms import EXTENDED_PLATFORM_LABELS
 
 SUMMARY_MODE_TEXT = "文字摘要"
 SUMMARY_MODE_CARD = "渲染卡片"
-DEFAULT_UPSCAYL_BIN_PATH = "C:/Program Files/Upscayl/resources/bin/upscayl-bin.exe"
-DEFAULT_UPSCAYL_MODELS_PATH = "C:/Program Files/Upscayl/resources/models"
+DEFAULT_UPSCAYL_BIN_PATH = "%ProgramFiles%/Upscayl/resources/bin/upscayl-bin.exe"
+DEFAULT_UPSCAYL_MODELS_PATH = "%ProgramFiles%/Upscayl/resources/models"
 
 GENERAL_SETTING_SECTIONS = {
     "upscayl_bin_path": "ai_upscale",
@@ -354,6 +355,8 @@ class ConfigMixin:
             self._get_general_config_value("upscayl_models_path", DEFAULT_UPSCAYL_MODELS_PATH
             )
         ).strip().strip('"').strip("'")
+        user_bin = os.path.expandvars(user_bin)
+        user_models = os.path.expandvars(user_models)
         user_span_bin = str(self._get_general_config_value("span_bin_path", "")).strip().strip('"').strip("'")
         user_span_models = str(self._get_general_config_value("span_models_path", "")).strip().strip('"').strip("'")
         user_animejanai_bin = str(self._get_general_config_value("animejanai_bin_path", "")).strip().strip('"').strip("'")

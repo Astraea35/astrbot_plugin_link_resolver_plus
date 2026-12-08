@@ -12,6 +12,7 @@ from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 
 from ..common.base_mixin import BaseUtilsMixin
+from ..common.media_tasks import bind_task, current_task, deliver_media, record_media
 from ..common.paths import get_extended_media_path
 from .downloader import ExtendedDownloadError, ExtendedMediaDownloader
 from .specs import ExtendedPlatform, find_extended_platform
@@ -66,7 +67,8 @@ class ExtendedPlatformsMixin:
             platform = find_extended_platform(url)
             if platform is None or not self._is_extended_platform_enabled(platform):
                 continue
-            await self._process_extended_url(event, platform, url, is_from_card)
+            with record_media(self, event, platform.key) as task, bind_task(task):
+                await self._process_extended_url(event, platform, url, is_from_card)
             return
 
     def _is_extended_platform_enabled(self, platform: ExtendedPlatform) -> bool:
@@ -84,14 +86,10 @@ class ExtendedPlatformsMixin:
         notify_id = await self._send_notify(event, f'⏳ 正在解析 {platform.label} 媒体，请稍候...')
         self._register_parse_task(f'extended-{platform.key}', event)
         await self._send_reaction_emoji(event, source_tag)
-        self.current_task_info = {
-            'title': f'{platform.label} 媒体',
-            'user': str(event.get_sender_id() or '未知用户'),
-            'current_img': 0,
-            'total_img': 0,
-            'stage': '正在下载扩展平台媒体',
-            'percent': 0,
-        }
+        task = current_task()
+        if task:
+            task.done()
+            task.begin("download")
         try:
             result = await self._get_extended_downloader().download(
                 url,
@@ -102,21 +100,19 @@ class ExtendedPlatformsMixin:
                 timeout_seconds=getattr(self, 'extended_download_timeout', 120),
                 gallery_dl_fallback=getattr(self, 'extended_gallery_dl_fallback', True),
             )
-            self.current_task_info.update(
-                {
-                    'title': result.title or f'{platform.label} 媒体',
-                    'total_img': len(result.files),
-                    'stage': f'已通过 {result.engine} 下载',
-                    'percent': 100,
-                }
-            )
+            if task and result.files:
+                task.done(len(result.files))
             await self._send_extended_result(event, platform, result.title, result.author, result.files)
         except asyncio.CancelledError:
             raise
         except (ExtendedDownloadError, asyncio.TimeoutError) as exc:
+            if task and not task.stages[task.stage]["failed"]:
+                task.fail(exc)
             logger.warning('⚠️ %s 解析失败%s: %s', platform.label, source_tag, exc)
             await self._send_extended_error(event, platform.label, str(exc))
         except Exception as exc:
+            if task and not task.stages[task.stage]["failed"]:
+                task.fail(exc)
             logger.exception('❌ %s 扩展解析异常%s', platform.label, source_tag)
             await self._send_extended_error(event, platform.label, str(exc))
         finally:
@@ -131,6 +127,10 @@ class ExtendedPlatformsMixin:
         files: list[Path],
     ) -> None:
         media_files = self._select_sendable_files(files)
+        task = current_task()
+        if task and media_files:
+            task.outputs = len(media_files)
+            task.begin("send", task.outputs)
         if getattr(self, 'extended_send_summary', True):
             lines = [f'📎 {platform.label} 解析完成']
             if title:
@@ -141,6 +141,8 @@ class ExtendedPlatformsMixin:
             await event.send(MessageChain([Comp.Plain('\n'.join(lines))]))
 
         if not media_files:
+            if task:
+                task.fail(reason="size" if files else "download")
             await event.send(MessageChain([Comp.Plain('未获得可发送的媒体文件。')]))
             return
 
@@ -152,21 +154,21 @@ class ExtendedPlatformsMixin:
             elif suffix in _VIDEO_SUFFIXES:
                 components.append(await self._video_component_from_path(path))
             else:
-                components.append(Comp.File.fromFileSystem(str(path.resolve())))
+                components.append(Comp.File(name=path.name, file=str(path.resolve())))
         if (
             any(isinstance(c, Comp.Video) for c in components)
             and any(isinstance(c, Comp.File) for c in components)
             and event.get_platform_name() == 'aiocqhttp'
         ):
             for component in components:
-                await BaseUtilsMixin._send_with_video_fallback(
+                await deliver_media(BaseUtilsMixin._send_with_video_fallback(
                     event, MessageChain([component]), [component]
-                )
+                ))
                 await asyncio.sleep(0.5)
         else:
-            await BaseUtilsMixin._send_with_video_fallback(
+            await deliver_media(BaseUtilsMixin._send_with_video_fallback(
                 event, MessageChain(components), components
-            )
+            ), len(components))
 
     def _select_sendable_files(self, files: list[Path]) -> list[Path]:
         max_media = max(1, int(getattr(self, 'extended_max_media', 10)))

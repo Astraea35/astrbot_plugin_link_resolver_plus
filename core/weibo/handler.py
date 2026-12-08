@@ -20,6 +20,7 @@ from astrbot.api.message_components import Image, Node, Nodes, Plain, Video
 
 from ..common import SizeLimitExceeded, get_weibo_image_path, get_weibo_video_path
 from ..common.base_mixin import BaseUtilsMixin
+from ..common.media_tasks import current_task, deliver_media, tracked_media
 from ..common.media import (
     build_image_processing_annotation_text,
     format_image_processing_annotation,
@@ -99,6 +100,7 @@ class WeiboMixin:
             lines.append(f"链接: {result.source_url}")
         return "\n".join(line for line in lines if line)
 
+    @tracked_media("weibo")
     async def _process_weibo(
         self, event: AstrMessageEvent, target_link: str, is_from_card: bool = False
     ) -> None:
@@ -109,6 +111,7 @@ class WeiboMixin:
         if not self.weibo_enabled:
             return
 
+        task = current_task()
         source_tag = "(来自卡片)" if is_from_card else ""
         request_id = uuid.uuid4().hex[:8]
         await self._send_reaction_emoji(event, source_tag)
@@ -173,6 +176,8 @@ class WeiboMixin:
 
         timing["parse"] = time.perf_counter() - parse_start
         if result is None:
+            if task:
+                task.fail(last_error)
             logger.error(
                 "❌ 微博解析最终失败%s: %s, 解析耗时=%.2fs",
                 source_tag,
@@ -200,16 +205,23 @@ class WeiboMixin:
         failed_images = 0
 
         download_start = time.perf_counter()
+        if task:
+            task.done()
+            task.begin("download", 1 if result.video_url else len(result.image_urls[: self.weibo_max_media]))
         if result.video_url:
             try:
                 video_path = await self._download_weibo_video(
                     result.video_url, request_id
                 )
                 media_paths.append(video_path)
+                if task:
+                    task.done()
                 media_components.append(await self._video_component_from_path(video_path))
             except asyncio.CancelledError:
                 raise
             except SizeLimitExceeded:
+                if task:
+                    task.fail(reason="size")
                 logger.warning(
                     "⚠️ 微博视频超过大小限制%s (%dMB)",
                     source_tag,
@@ -217,6 +229,8 @@ class WeiboMixin:
                 )
                 return
             except Exception as exc:
+                if task:
+                    task.fail(exc)
                 logger.error("❌ 微博视频下载失败%s: %s", source_tag, str(exc))
                 return
         else:
@@ -226,12 +240,16 @@ class WeiboMixin:
                 try:
                     image_path = await self._download_weibo_image(url, request_id)
                     media_paths.append(image_path)
+                    if task:
+                        task.done()
                     media_components.append(
                         Image.fromFileSystem(str(image_path.resolve()))
                     )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    if task:
+                        task.fail(exc)
                     failed_images += 1
                     logger.warning(
                         "⚠️ 微博图片下载失败%s [%d/%d]: %s",
@@ -321,6 +339,9 @@ class WeiboMixin:
 
         try:
             send_start = time.perf_counter()
+            if task:
+                task.outputs = (len(media_components) if enable_merge_send else 1) + len(avif_files_to_send)
+                task.begin("send", task.outputs)
             if enable_merge_send:
                 nodes = Nodes([])
                 sender_uin = self._get_merge_sender_uin(event)
@@ -333,15 +354,19 @@ class WeiboMixin:
                         component
                     )
                     nodes.nodes.append(Node(uin=sender_uin, content=[merge_component]))
-                await BaseUtilsMixin._send_with_video_fallback(
-                    event, MessageChain([nodes]), media_components
+                await deliver_media(
+                    BaseUtilsMixin._send_with_video_fallback(
+                        event, MessageChain([nodes]), media_components
+                    ), len(media_components),
                 )
             else:
                 direct_component = await self._prepare_component_for_merge_send(
                     media_components[0]
                 )
-                await BaseUtilsMixin._send_with_video_fallback(
-                    event, MessageChain([direct_component]), [media_components[0]]
+                await deliver_media(
+                    BaseUtilsMixin._send_with_video_fallback(
+                        event, MessageChain([direct_component]), [media_components[0]]
+                    ),
                 )
 
             # 合并转发只包含可直接预览的图片；高质量转码文件通过文件接口单独发送。
@@ -349,7 +374,7 @@ class WeiboMixin:
                 logger.info("📁 微博准备独立发送 %d 个图片转码文件", len(avif_files_to_send))
             for avif_file in avif_files_to_send:
                 try:
-                    if not await self._send_file_via_api(event, avif_file):
+                    if not await deliver_media(self._send_file_via_api(event, avif_file)):
                         logger.warning("⚠️ 微博独立发送图片转码文件失败: %s", avif_file.name)
                 except Exception as exc:
                     logger.warning("⚠️ 微博独立发送图片转码文件失败 (%s): %s", avif_file.name, str(exc))

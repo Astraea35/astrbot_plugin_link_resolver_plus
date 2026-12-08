@@ -69,7 +69,7 @@ def find_default_font() -> Path | None:
         )
     )
 
-    windows_fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    windows_fonts = Path(os.environ.get("WINDIR") or os.environ.get("SystemRoot", "Windows")) / "Fonts"
     user_windows_fonts = (
         Path(os.environ["LOCALAPPDATA"]) / "Microsoft/Windows/Fonts"
         if os.environ.get("LOCALAPPDATA")
@@ -160,14 +160,14 @@ def find_text_fallback_font_paths(
             '/usr/share/fonts/truetype/freefont/FreeSans.ttf',
             '/System/Library/Fonts/Apple Symbols.ttf',
             '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
-            'C:/Windows/Fonts/seguisym.ttf',
-            'C:/Windows/Fonts/seguiemj.ttf',
-            'C:/Windows/Fonts/msyh.ttc',
-            'C:/Windows/Fonts/simhei.ttf',
-            'C:/Windows/Fonts/simsun.ttc',
-            'C:/Windows/Fonts/arial.ttf',
         )
     )
+    system_root = os.environ.get("WINDIR") or os.environ.get("SystemRoot")
+    if system_root:
+        candidates.extend(
+            Path(system_root) / "Fonts" / font
+            for font in ("seguisym.ttf", "seguiemj.ttf", "msyh.ttc", "simhei.ttf", "simsun.ttc", "arial.ttf")
+        )
 
     try:
         import subprocess
