@@ -22,8 +22,8 @@ from ..common.media import (
     format_image_processing_annotation,
 )
 from . import (
-    ANDROID_HEADERS,
-    IOS_HEADERS,
+    ANDROID_MEDIA_HEADERS,
+    IOS_MEDIA_HEADERS,
     DouyinParseError,
     DouyinResult,
     extract_douyin_links,
@@ -57,7 +57,7 @@ class DouyinMixin:
         for index, url in enumerate(candidates):
             try:
                 size_mb = await self._estimate_total_size_mb(
-                    url, None, headers=IOS_HEADERS
+                    url, None, headers=IOS_MEDIA_HEADERS
                 )
                 logger.debug(
                     "🎵 估算抖音视频大小: %s MB",
@@ -74,7 +74,7 @@ class DouyinMixin:
                     output_path,
                     cookies=None,
                     max_bytes=max_bytes,
-                    headers=IOS_HEADERS,
+                    headers=IOS_MEDIA_HEADERS,
                     retries=max(1, int(getattr(self, "retry_count", 3))),
                 )
                 logger.debug(
@@ -125,7 +125,7 @@ class DouyinMixin:
                     output_path,
                     cookies=None,
                     max_bytes=None,
-                    headers=ANDROID_HEADERS,
+                    headers=ANDROID_MEDIA_HEADERS,
                     retries=max(1, int(getattr(self, "retry_count", 3))),
                 )
                 return output_path
@@ -158,7 +158,7 @@ class DouyinMixin:
                 cover_path,
                 cookies=None,
                 max_bytes=None,
-                headers=ANDROID_HEADERS,
+                headers=ANDROID_MEDIA_HEADERS,
             )
             return cover_path
         except Exception:

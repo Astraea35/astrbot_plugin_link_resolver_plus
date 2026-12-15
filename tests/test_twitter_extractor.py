@@ -3,7 +3,7 @@
 
 Run inside AstrBot container:
     cd /AstrBot
-    python /AstrBot/data/plugins/astrbot_plugin_link_resolver/tests/test_twitter_extractor.py -v
+    python /AstrBot/data/plugins/astrbot_plugin_link_resolver_plus/tests/test_twitter_extractor.py -v
 """
 
 from __future__ import annotations
@@ -13,16 +13,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-for candidate in Path(__file__).resolve().parents:
-    if (candidate / "data" / "plugins").exists():
-        root_path = str(candidate)
-        if root_path not in sys.path:
-            sys.path.insert(0, root_path)
-        break
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from data.plugins.astrbot_plugin_link_resolver.core.twitter import (
+from astrbot_plugin_link_resolver_plus.core.twitter import (
     TwitterExtractor,
-    TwitterParseError,
     extract_twitter_links,
 )
 
@@ -42,28 +36,6 @@ class TestTwitterExtractor(unittest.IsolatedAsyncioTestCase):
         self.assertIn("https://twitter.com/demo/status/1234567890123456789", links)
         self.assertIn("https://x.com/another/status/9876543210987654321", links)
         self.assertIn("https://twitter.com/i/web/status/112233445566778899", links)
-
-    def test_statuses_link_and_article_images(self):
-        link = "https://x.com/statuses/1234567890123456789"
-        self.assertEqual(extract_twitter_links(link), [link])
-        result = TwitterExtractor()._build_result(
-            {"tweet": {
-                "article": {
-                    "cover_media": {
-                        "media_info": {"original_img_url": "https://img.test/cover.jpg"}
-                    },
-                    "media_entities": [
-                        {"media_info": {"original_img_url": "https://img.test/body.jpg"}},
-                        {"media_info": {"original_img_url": "https://img.test/cover.jpg"}},
-                    ],
-                },
-            }},
-            link,
-        )
-        self.assertEqual(
-            result.image_urls,
-            ["https://img.test/cover.jpg", "https://img.test/body.jpg"],
-        )
 
     def test_build_result_maps_image_tweet_fields(self):
         extractor = TwitterExtractor()
@@ -204,7 +176,7 @@ class TestTwitterExtractor(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-    async def test_parse_raises_when_tweet_has_no_media(self):
+    async def test_parse_returns_text_only_tweet_without_media(self):
         extractor = TwitterExtractor()
         extractor._fetch_status_json = AsyncMock(
             return_value={
@@ -216,8 +188,65 @@ class TestTwitterExtractor(unittest.IsolatedAsyncioTestCase):
             }
         )
 
-        with self.assertRaises(TwitterParseError):
-            await extractor.parse("https://x.com/dave/status/1234567890123456789")
+        result = await extractor.parse("https://x.com/dave/status/1234567890123456789")
+
+        self.assertEqual(result.text, "纯文本")
+        self.assertEqual(result.image_urls, [])
+        self.assertEqual(result.video_urls, [])
+        self.assertEqual(result.gif_urls, [])
+        self.assertFalse(result.has_media)
+
+    def test_build_result_separates_gif_from_videos_without_duplicates(self):
+        extractor = TwitterExtractor()
+        gif_url = "https://video.twimg.com/tweet_video/sample.mp4"
+        video_url = "https://video.twimg.com/ext_tw_video/demo.mp4"
+        payload = {
+            "tweet": {
+                "text": "测试动图和视频",
+                "created_at": "Fri Dec 04 12:00:00 +0000 2026",
+                "author": {"name": "Demo", "screen_name": "demo_user"},
+                "media": {
+                    "videos": [
+                        {"url": gif_url, "type": "gif"},
+                        {"url": video_url, "type": "video"},
+                    ],
+                    "all": [
+                        {"url": gif_url, "type": "gif"},
+                        {"url": video_url, "type": "video"},
+                    ],
+                },
+            }
+        }
+
+        result = extractor._build_result(
+            payload, "https://x.com/demo_user/status/1234567890123456789"
+        )
+
+        self.assertTrue(result.has_media)
+        self.assertEqual(result.gif_urls, [gif_url])
+        self.assertEqual(result.video_urls, [video_url])
+        self.assertEqual(result.image_urls, [])
+
+    def test_build_result_promotes_untyped_video_to_gif_when_all_marks_gif(self):
+        extractor = TwitterExtractor()
+        gif_url = "https://video.twimg.com/tweet_video/demo.mp4"
+        payload = {
+            "tweet": {
+                "text": "GIF",
+                "author": {"name": "GifUser", "screen_name": "gifuser"},
+                "media": {
+                    "videos": [{"url": gif_url}],
+                    "all": [{"url": gif_url, "type": "animated_gif"}],
+                },
+            }
+        }
+
+        result = extractor._build_result(
+            payload, "https://x.com/gifuser/status/1234567890123456789"
+        )
+
+        self.assertEqual(result.gif_urls, [gif_url])
+        self.assertEqual(result.video_urls, [])
 
 
 if __name__ == "__main__":

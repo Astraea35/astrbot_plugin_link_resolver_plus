@@ -87,6 +87,8 @@ class XiaohongshuMixin:
     def _is_retryable_xhs_exception(exc: Exception) -> bool:
         if isinstance(exc, (asyncio.TimeoutError, XiaohongshuRetryableError)):
             return True
+        if isinstance(exc, XiaohongshuParseError):
+            return False
         text = str(exc).lower()
         retryable_patterns = (
             "timeout",
@@ -411,6 +413,9 @@ class XiaohongshuMixin:
                             async with session.get(cand_url, proxy=getattr(self, "download_proxy", "") or None) as resp:
                                 attempt_elapsed = time.perf_counter() - attempt_start
 
+                                if 400 <= resp.status < 500 and resp.status not in (408, 429):
+                                    logger.debug("XHS %s HTTP %d，切换下载候选", desc, resp.status)
+                                    break
                                 if resp.status == 200:
                                     temp_output = output_path.with_suffix(".tmp")
                                     temp_path = temp_output.with_suffix(temp_output.suffix + ".part")
@@ -504,6 +509,9 @@ class XiaohongshuMixin:
                         timeout = aiohttp.ClientTimeout(total=300, connect=30)
                         async with aiohttp.ClientSession(headers=hv, timeout=timeout) as session:
                             async with session.get(cand_url, proxy=getattr(self, "download_proxy", "") or None) as resp:
+                                if 400 <= resp.status < 500 and resp.status not in (408, 429):
+                                    logger.debug("XHS %s HTTP %d，切换下载候选", desc, resp.status)
+                                    break
                                 if resp.status == 200:
                                     temp_path = output_path.with_suffix(output_path.suffix + ".part")
                                     content_len = 0

@@ -59,6 +59,21 @@ class TaskPageMixin:
                 )
             elif key == "weibo" and getattr(self, "weibo_cookie_enabled", False):
                 source = "插件配置 · 已填写微博凭证，未验证登录"
+            elif key == "xhs":
+                session = getattr(self, "_xhs_session", None)
+                if session and not session.expired:
+                    status, source, updated_at = "logged_in", "小红书扫码确认", session.confirmed
+                elif session:
+                    source = "小红书扫码记录已过期"
+                    if self._get_config_value("xhs_settings.cookies", ""):
+                        source += "，已回退至手动凭证（未验证）"
+                    else:
+                        status = "needs_login"
+                elif getattr(self, "xhs_cookie_enabled", False):
+                    source = "插件配置 · 已填写小红书凭证，未验证登录"
+            elif key == "generic":
+                if getattr(self, "generic_cookies", ""):
+                    source = "插件配置 · 已填写通用站点凭证，未验证登录"
             elif key == "image_tool":
                 status, source = "not_applicable", "插件配置 · 本地图片工具"
             elif key not in ("xhs", "douyin", "weibo", "twitter") and self.extended_cookies_file:

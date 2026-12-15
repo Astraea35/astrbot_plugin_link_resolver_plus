@@ -5,3 +5,9 @@ upload.py
 __pycache__/
 *.pyc
 data/
+/*.zip
+/remote_worker/config.json
+.env
+*.log
+.pytest_cache/
+.ruff_cache/

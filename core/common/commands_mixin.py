@@ -4,12 +4,13 @@ import re
 import time
 from pathlib import Path
 import httpx
-from bilibili_api import Credential as BiliCredential
 from bilibili_api.login_v2 import QrCodeLogin, QrCodeLoginEvents
 
 import astrbot.api.message_components as Comp
 from astrbot.api import logger
-from astrbot.api.event import AstrMessageEvent
+from astrbot.api.event import AstrMessageEvent, MessageChain
+
+from ..xiaohongshu import login as xhs_login
 
 from .paths import get_bili_cookies_file
 from .media_tasks import PLATFORMS, STAGES
@@ -66,6 +67,50 @@ class CommandsMixin:
             lines.append(f"另有 {len(tasks) - 10} 个任务，可在管理面板查看。")
         yield event.plain_result("\n".join(lines))
     # endregion
+
+    async def _login_xhs(self, event: AstrMessageEvent) -> str:
+        if not event.is_admin() or not event.is_private_chat():
+            return "请由 AstrBot 管理员私聊机器人发送「扫码登录小红书」。"
+        if self._xhs_login_task is not None:
+            return "已有小红书扫码正在进行，请等待完成或超时。"
+
+        async def send_qr(png: bytes):
+            await event.send(MessageChain([
+                Comp.Image.fromBytes(png),
+                Comp.Plain("请用小红书 App 扫码并确认登录。此账号将供本机器人解析小红书链接使用，请勿转发二维码。"),
+            ]))
+
+        task = asyncio.create_task(xhs_login.login(send_qr), name="xhs-login")
+        self._xhs_login_task = task
+        try:
+            session = await asyncio.wait_for(task, timeout=180)
+            session.save()
+            self._xhs_session = session
+            self._refresh_xhs_login()
+            return "✅ 小红书扫码登录成功，已保存并生效。发送「清除小红书扫码」可移除本机扫码记录。"
+        except xhs_login.LoginError as exc:
+            return str(exc)
+        except asyncio.TimeoutError:
+            return "小红书扫码超时，原登录状态未变。请重新发送「扫码登录小红书」。"
+        except Exception as exc:
+            logger.warning("小红书扫码失败：%s", type(exc).__name__)
+            return "小红书扫码未完成，请检查浏览器环境、消息发送及数据目录权限。"
+        finally:
+            self._xhs_login_task = None
+
+    def _clear_xhs_login(self, event: AstrMessageEvent) -> str:
+        if not event.is_admin() or not event.is_private_chat():
+            return "仅允许 AstrBot 管理员私聊清除扫码记录。"
+        if self._xhs_login_task is not None:
+            return "正在扫码，请等待完成或超时后再清除。"
+        try:
+            xhs_login.LoginSession.path().unlink(missing_ok=True)
+        except OSError:
+            return "清除失败，请检查插件数据目录权限。"
+        self._xhs_session = None
+        self._refresh_xhs_login()
+        mode = "手动 Cookie" if self.xhs_cookie_enabled else "游客模式"
+        return f"已清除本机小红书扫码记录，当前使用{mode}。"
 
     # region B站扫码登录
     async def cmd_qrcode_login_bilibili(self, event: AstrMessageEvent):

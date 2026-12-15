@@ -145,6 +145,12 @@ class ConfigMixin:
             self.managed_primary_font_ready = False
             self.managed_emoji_font_ready = False
 
+    def _refresh_xhs_login(self) -> None:
+        session = getattr(self, "_xhs_session", None)
+        manual = str(self._get_config_value("xhs_settings.cookies", "") or "")
+        self.xhs_extractor.set_cookie(session.cookies if session and not session.expired else manual)
+        self.xhs_cookie_enabled = self.xhs_extractor.has_user_cookie()
+
     def _refresh_config(self) -> None:
         self.download_proxy = str(self._get_config_value("download_proxy", "") or "").strip()
         self._configure_managed_fonts()
@@ -314,6 +320,8 @@ class ConfigMixin:
             self._get_config_value("xhs_settings.concurrent_download", True)
         )
         self.xhs_image_merge_send = bool(self._get_config_value("xhs_settings.image_merge_send", False))
+        if hasattr(self, "xhs_extractor"):
+            self._refresh_xhs_login()
         self.xhs_enable_live_photo_video = bool(self._get_config_value("xhs_settings.enable_live_photo_video", True))
         self.xhs_remove_watermark = bool(self._get_config_value("xhs_settings.remove_watermark", True))
         self.xhs_enable_ai_upscale = bool(
@@ -557,7 +565,7 @@ class ConfigMixin:
             self._get_general_config_value("remote_worker_enabled", False)
         )
         self.remote_worker_url = str(
-            self._get_general_config_value("remote_worker_url", "http://192.168.1.100:8899")
+            self._get_general_config_value("remote_worker_url", "")
         ).strip().rstrip("/")
         self.remote_worker_token = str(
             self._get_general_config_value("remote_worker_token", "")
@@ -620,9 +628,23 @@ class ConfigMixin:
         self.session_control_enabled = bool(
             self._get_config_value('session_control.enabled', True)
         )
+        self.generic_enabled = "通用解析" in self.enabled_platforms
+        self.generic_max_height = {"原画 (最高画质)": 0, "1080P": 1080, "480P": 480}.get(
+            self._get_config_value("generic_settings.max_height", "720P"), 720
+        )
+        self.generic_max_duration_seconds = max(
+            0, int(self._get_config_value("generic_settings.max_duration_seconds", 300))
+        )
+        self.generic_merge_send = bool(self._get_config_value("generic_settings.merge_send", False))
+        self.generic_cookies = str(self._get_config_value("generic_settings.cookies", "") or "").strip()
         self.extended_proxy_url = str(
             self._get_config_value('extended_platforms_settings.proxy_url', '')
         ).strip()
+        if self.generic_enabled:
+            blocked = self._get_config_value("generic_settings.blocked_domains", [])
+            self.generic_extractor.set_blocked_domains(blocked if isinstance(blocked, list) else [])
+            self.generic_extractor.proxy = self.extended_proxy_url
+            self.generic_extractor.ffmpeg_location = self.ffmpeg_bin_path if self.ffmpeg_bin_path != "ffmpeg" else ""
         self.extended_cookies_file = str(
             self._get_config_value('extended_platforms_settings.cookies_file', '')
         ).strip().strip('"').strip("'")

@@ -619,6 +619,12 @@ class BaseUtilsMixin:
                 last_error = exc
                 if temp_path.exists():
                     await asyncio.to_thread(temp_path.unlink, missing_ok=True)
+                if isinstance(exc, SizeLimitExceeded):
+                    raise
+                if isinstance(exc, httpx.HTTPStatusError):
+                    status = exc.response.status_code
+                    if 400 <= status < 500 and status not in (408, 429):
+                        raise  # 让调用方直接尝试下一个 CDN 地址
                 if attempt < retries - 1:
                     await asyncio.sleep(2**attempt)
         if last_error:

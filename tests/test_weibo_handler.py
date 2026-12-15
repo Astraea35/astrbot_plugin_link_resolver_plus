@@ -3,7 +3,7 @@
 
 Run inside AstrBot container:
     cd /AstrBot
-    python /AstrBot/data/plugins/astrbot_plugin_link_resolver/tests/test_weibo_handler.py -v
+    python /AstrBot/data/plugins/astrbot_plugin_link_resolver_plus/tests/test_weibo_handler.py -v
 """
 
 from __future__ import annotations
@@ -24,9 +24,9 @@ for candidate in Path(__file__).resolve().parents:
         break
 
 from astrbot.api.message_components import Video
-from data.plugins.astrbot_plugin_link_resolver.core.weibo import WeiboResult
-from data.plugins.astrbot_plugin_link_resolver.core.weibo.handler import WeiboMixin
-from data.plugins.astrbot_plugin_link_resolver.main import LinkResolver
+from astrbot_plugin_link_resolver_plus.core.weibo import WeiboResult
+from astrbot_plugin_link_resolver_plus.core.weibo.handler import WeiboMixin
+from astrbot_plugin_link_resolver_plus.main import LinkResolver
 
 
 class DummyEvent:
@@ -36,6 +36,9 @@ class DummyEvent:
         self.bot = None
         self.sent = []
         self._llm = False
+
+    def get_platform_name(self):
+        return "test"
 
     def get_sender_id(self):
         return "10001"
@@ -111,8 +114,8 @@ class TestWeiboHandler(unittest.IsolatedAsyncioTestCase):
             plugin, LinkResolver
         )
 
-        async for _ in LinkResolver.handle_json_card(plugin, event):
-            pass
+        plugin._refresh_config = lambda: None
+        await LinkResolver.handle_json_card(plugin, event)
 
         plugin._process_weibo.assert_awaited_once_with(
             event, "https://weibo.com/1234567890/AbCdEfGhI", is_from_card=True
@@ -145,6 +148,7 @@ class TestWeiboHandler(unittest.IsolatedAsyncioTestCase):
                     )
                 ),
                 _refresh_config=lambda: None,
+                _video_component_from_path=AsyncMock(side_effect=lambda p: Video.fromFileSystem(str(p))),
                 _send_reaction_emoji=AsyncMock(),
                 _download_weibo_video=AsyncMock(return_value=video_path),
                 _download_weibo_image=AsyncMock(),
@@ -194,10 +198,11 @@ class TestWeiboHandler(unittest.IsolatedAsyncioTestCase):
                     )
                 ),
                 _refresh_config=lambda: None,
+                _video_component_from_path=AsyncMock(side_effect=lambda p: Video.fromFileSystem(str(p))),
                 _send_reaction_emoji=AsyncMock(),
                 _download_weibo_video=AsyncMock(return_value=video_path),
                 _download_weibo_image=AsyncMock(),
-                _prepare_component_for_merge_send=AsyncMock(),
+                _prepare_component_for_merge_send=AsyncMock(side_effect=lambda c: c),
                 _get_merge_sender_uin=lambda event: "10001",
                 cleanup_files=AsyncMock(),
             )
@@ -242,10 +247,11 @@ class TestWeiboHandler(unittest.IsolatedAsyncioTestCase):
                     )
                 ),
                 _refresh_config=lambda: None,
+                _video_component_from_path=AsyncMock(side_effect=lambda p: Video.fromFileSystem(str(p))),
                 _send_reaction_emoji=AsyncMock(),
                 _download_weibo_video=AsyncMock(return_value=video_path),
                 _download_weibo_image=AsyncMock(),
-                _prepare_component_for_merge_send=AsyncMock(),
+                _prepare_component_for_merge_send=AsyncMock(side_effect=lambda c: c),
                 _get_merge_sender_uin=lambda event: "10001",
                 cleanup_files=AsyncMock(),
             )

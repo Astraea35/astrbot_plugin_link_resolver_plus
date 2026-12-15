@@ -379,7 +379,7 @@ class TestVideoFallback(unittest.IsolatedAsyncioTestCase):
                         parse=AsyncMock(return_value=result)
                     ),
                     "_download_twitter_video": AsyncMock(return_value=self.video_path),
-                    "_build_twitter_summary": lambda result: "summary",
+                    "_build_twitter_info": lambda result: "summary",
                 }
             plugin = SimpleNamespace(
                 retry_count=0,
@@ -396,7 +396,7 @@ class TestVideoFallback(unittest.IsolatedAsyncioTestCase):
                 await handler(plugin, event, result.source_url)
             self.assertEqual(len(event.messages), 2, (platform, merged))
             if merged:
-                encoded = event.messages[1]["messages"][1]["data"]["content"][0][
+                encoded = event.messages[1]["messages"][-1]["data"]["content"][0][
                     "data"
                 ]["file"]
             else:

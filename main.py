@@ -1,5 +1,8 @@
 # main.py
 import asyncio
+from contextlib import aclosing
+from functools import wraps
+from inspect import isasyncgenfunction
 import re
 
 import astrbot.api.message_components as Comp
@@ -31,15 +34,43 @@ from .core.xiaohongshu import (
     XiaohongshuExtractor,
 )
 from .core.xiaohongshu.handler import XiaohongshuMixin
+from .core.xiaohongshu.login import LoginSession
 from .core.extended_platforms import EXTENDED_MESSAGE_PATTERN
+from .core.generic import GENERIC_URL_PATTERN, GenericExtractor
+from .core.generic.handler import GenericMixin
 from .core.extended_platforms.handler import ExtendedPlatformsMixin
+
+
+def _guard_link(handler):
+    """Keep errors at the event boundary, after task tracking and file cleanup."""
+    def report(exc):
+        logger.error("链接处理失败 [%s]: %s", handler.__name__, type(exc).__name__, exc_info=True)
+
+    if isasyncgenfunction(handler):
+        @wraps(handler)
+        async def stream(self, event):
+            try:
+                async with aclosing(handler(self, event)) as results:
+                    async for result in results:
+                        yield result
+            except Exception as exc:
+                report(exc)
+        return stream
+
+    @wraps(handler)
+    async def run(self, event):
+        try:
+            return await handler(self, event)
+        except Exception as exc:
+            report(exc)
+    return run
 
 
 @register(
     "astrbot_plugin_link_resolver_plus",
     "Astraea35",
     "多平台解析下载 + AI升图 + AVIF压缩",
-    "1.11.0",
+    "1.13.0",
 )
 class LinkResolverPlugin(
     ConfigMixin,
@@ -53,6 +84,7 @@ class LinkResolverPlugin(
     WeiboMixin,
     TwitterMixin,
     ExtendedPlatformsMixin,
+    GenericMixin,
     Star,
 ):
     def __init__(self, context: Context, config: AstrBotConfig | dict | None = None):
@@ -69,6 +101,9 @@ class LinkResolverPlugin(
         self._active_parse_tasks: set[asyncio.Task] = set()
         self.douyin_extractor = DouyinExtractor()
         self.weibo_extractor = WeiboExtractor()
+        self.generic_extractor = GenericExtractor()
+        self._xhs_session = LoginSession.load()
+        self._xhs_login_task = None
         self.xhs_extractor = XiaohongshuExtractor()
         self.twitter_extractor = TwitterExtractor()
         self.font_auto_install_enabled = False
@@ -101,6 +136,10 @@ class LinkResolverPlugin(
         )
 
     async def terminate(self) -> None:
+        login_task = getattr(self, "_xhs_login_task", None)
+        if login_task is not None and not login_task.done():
+            login_task.cancel()
+            await asyncio.gather(login_task, return_exceptions=True)
         if hasattr(self, "media_tasks"):
             self.media_tasks.closed = True
         classifier = getattr(self, "image_classifier", None)
@@ -113,6 +152,7 @@ class LinkResolverPlugin(
 
     # region 事件正则过滤器与路由
     @filter.regex(BILI_MESSAGE_PATTERN, priority=10)
+    @_guard_link
     async def handle_bili_video(self, event: AstrMessageEvent):
         self._refresh_config()
         if event.is_at_or_wake_command and re.match(r"^\s*下载B站(?:\s|$)", event.message_str):
@@ -130,6 +170,7 @@ class LinkResolverPlugin(
             await self._recall_notify(event, notify_id)
 
     @filter.regex(DOUYIN_MESSAGE_PATTERN, priority=10)
+    @_guard_link
     async def handle_douyin(self, event: AstrMessageEvent):
         self._refresh_config()
         if self._has_json_component(event) or not self._can_process_event(event, '抖音'):
@@ -142,6 +183,7 @@ class LinkResolverPlugin(
             await self._recall_notify(event, notify_id)
 
     @filter.regex(XHS_MESSAGE_PATTERN, priority=10)
+    @_guard_link
     async def handle_xhs(self, event: AstrMessageEvent):
         self._refresh_config()
         if self._has_json_component(event) or not self._can_process_event(event, '小红书'):
@@ -155,6 +197,7 @@ class LinkResolverPlugin(
             await self._recall_notify(event, notify_id)
 
     @filter.regex(WEIBO_MESSAGE_PATTERN, priority=10)
+    @_guard_link
     async def handle_weibo(self, event: AstrMessageEvent):
         self._refresh_config()
         if self._has_json_component(event) or not self._can_process_event(event, '微博'):
@@ -163,6 +206,7 @@ class LinkResolverPlugin(
         await WeiboMixin.handle_weibo(self, event)
 
     @filter.regex(TWITTER_MESSAGE_PATTERN, priority=10)
+    @_guard_link
     async def handle_twitter(self, event: AstrMessageEvent):
         self._refresh_config()
         if self._has_json_component(event) or not self._can_process_event(event, 'X'):
@@ -171,13 +215,23 @@ class LinkResolverPlugin(
         await TwitterMixin.handle_twitter(self, event)
 
     @filter.regex(EXTENDED_MESSAGE_PATTERN, priority=9)
+    @_guard_link
     async def handle_extended_platforms(self, event: AstrMessageEvent):
         self._refresh_config()
         if self._has_json_component(event) or not self._can_process_event(event, '扩展平台'):
             return
         await self._process_extended_event(event)
 
+    @filter.regex(GENERIC_URL_PATTERN, priority=8)
+    @_guard_link
+    async def handle_generic(self, event: AstrMessageEvent):
+        if not self.generic_enabled or self._has_json_component(event):
+            return
+        if self._can_process_event(event, "通用解析"):
+            await self._try_generic(event, event.message_str, is_from_card=False)
+
     @filter.regex(r".*")
+    @_guard_link
     async def handle_json_card(self, event: AstrMessageEvent):
         # Ensure both group and private filters use the latest configuration.
         self._refresh_config()
@@ -276,7 +330,8 @@ class LinkResolverPlugin(
             finally:
                 await self._recall_notify(event, notify_id)
 
-        await self._process_extended_urls(event, unique_links, is_from_card=True)
+        if not await self._process_extended_urls(event, unique_links, is_from_card=True):
+            await self._try_generic(event, "\n".join(unique_links), is_from_card=True)
 
     # AstrBot binds handlers declared in the plugin entry module.
     @filter.command("开启解析")
@@ -303,6 +358,16 @@ class LinkResolverPlugin(
     async def cmd_query_xhs_progress_2(self, event: AstrMessageEvent):
         async for result in self._do_query_xhs_progress(event):
             yield result
+
+    @filter.command("扫码登录小红书")
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    async def cmd_qrcode_login_xhs(self, event: AstrMessageEvent):
+        yield event.plain_result(await self._login_xhs(event))
+
+    @filter.command("清除小红书扫码")
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    async def cmd_clear_xhs_login(self, event: AstrMessageEvent):
+        yield event.plain_result(self._clear_xhs_login(event))
 
     @filter.command("扫码登录B站")
     @filter.permission_type(filter.PermissionType.ADMIN)

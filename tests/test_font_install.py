@@ -3,7 +3,7 @@
 
 Run inside AstrBot container:
     cd /AstrBot
-    python /AstrBot/data/plugins/astrbot_plugin_link_resolver/tests/test_font_install.py -v
+    python /AstrBot/data/plugins/astrbot_plugin_link_resolver_plus/tests/test_font_install.py -v
 """
 
 from __future__ import annotations
@@ -24,15 +24,15 @@ for candidate in Path(__file__).resolve().parents:
             sys.path.insert(0, root_path)
         break
 
-from data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils import (
+from astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils import (
     find_default_font,
     find_emoji_font,
 )
-from data.plugins.astrbot_plugin_link_resolver.core.common.font_manager import (
+from astrbot_plugin_link_resolver_plus.core.common.font_manager import (
     ManagedFontPaths,
     install_managed_fonts,
 )
-from data.plugins.astrbot_plugin_link_resolver.main import LinkResolver
+from astrbot_plugin_link_resolver_plus.main import LinkResolver
 
 
 class FakeResponse:
@@ -54,7 +54,7 @@ class FakeResponse:
 
 class TestFontInstall(unittest.TestCase):
     def tearDown(self):
-        from data.plugins.astrbot_plugin_link_resolver.core.common.font_manager import (
+        from astrbot_plugin_link_resolver_plus.core.common.font_manager import (
             set_user_font_paths,
         )
 
@@ -69,10 +69,10 @@ class TestFontInstall(unittest.TestCase):
 
         with (
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.set_managed_fonts_enabled"
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.set_managed_fonts_enabled"
             ) as set_enabled,
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.install_managed_fonts"
+                "astrbot_plugin_link_resolver_plus.main.install_managed_fonts"
             ) as install_mock,
         ):
             LinkResolver._configure_managed_fonts(plugin)
@@ -91,7 +91,7 @@ class TestFontInstall(unittest.TestCase):
         )
 
         with patch(
-            "data.plugins.astrbot_plugin_link_resolver.main.install_managed_fonts",
+            "astrbot_plugin_link_resolver_plus.main.install_managed_fonts",
             return_value=expected,
         ) as install_mock:
             import asyncio
@@ -113,10 +113,10 @@ class TestFontInstall(unittest.TestCase):
 
         with (
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.set_managed_fonts_enabled"
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.set_managed_fonts_enabled"
             ) as set_enabled,
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.install_managed_fonts",
+                "astrbot_plugin_link_resolver_plus.main.install_managed_fonts",
             ) as install_mock,
         ):
             LinkResolver._configure_managed_fonts(plugin)
@@ -140,10 +140,10 @@ class TestFontInstall(unittest.TestCase):
 
         with (
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.set_managed_fonts_enabled"
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.set_managed_fonts_enabled"
             ) as set_enabled,
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.set_user_font_paths"
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.set_user_font_paths"
             ) as set_user_paths,
         ):
             LinkResolver._configure_managed_fonts(plugin)
@@ -177,23 +177,23 @@ class TestFontInstall(unittest.TestCase):
         with (
             patch.object(plugin, "_configure_managed_fonts", lambda: None),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.get_user_font_paths",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.get_user_font_paths",
                 return_value=ManagedFontPaths(primary=None, emoji=None),
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.get_managed_font_paths",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.get_managed_font_paths",
                 return_value=ManagedFontPaths(primary=None, emoji=None),
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.find_default_font",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.find_default_font",
                 return_value=None,
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.find_emoji_font",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.find_emoji_font",
                 return_value=None,
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.XiaohongshuCardRenderer"
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.XiaohongshuCardRenderer"
             ),
         ):
             LinkResolver._refresh_config(plugin)
@@ -224,23 +224,23 @@ class TestFontInstall(unittest.TestCase):
         with (
             patch.object(plugin, "_configure_managed_fonts", lambda: None),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.get_user_font_paths",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.get_user_font_paths",
                 return_value=ManagedFontPaths(primary=None, emoji=None),
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.get_managed_font_paths",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.get_managed_font_paths",
                 return_value=ManagedFontPaths(primary=None, emoji=None),
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.find_default_font",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.find_default_font",
                 return_value=expected_font,
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.find_emoji_font",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.find_emoji_font",
                 return_value=None,
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.XiaohongshuCardRenderer",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.XiaohongshuCardRenderer",
                 return_value=new_renderer,
             ) as renderer_cls,
         ):
@@ -274,23 +274,23 @@ class TestFontInstall(unittest.TestCase):
         with (
             patch.object(plugin, "_configure_managed_fonts", lambda: None),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.get_user_font_paths",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.get_user_font_paths",
                 return_value=ManagedFontPaths(primary=None, emoji=None),
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.get_managed_font_paths",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.get_managed_font_paths",
                 return_value=ManagedFontPaths(primary=None, emoji=None),
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.find_default_font",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.find_default_font",
                 return_value=None,
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.find_emoji_font",
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.find_emoji_font",
                 return_value=None,
             ),
             patch(
-                "data.plugins.astrbot_plugin_link_resolver.main.XiaohongshuCardRenderer"
+                "astrbot_plugin_link_resolver_plus.core.common.config_mixin.XiaohongshuCardRenderer"
             ),
         ):
             LinkResolver._refresh_config(plugin)
@@ -315,15 +315,15 @@ class TestFontInstall(unittest.TestCase):
 
             with (
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.font_manager.get_managed_primary_font_file",
+                    "astrbot_plugin_link_resolver_plus.core.common.font_manager.get_managed_primary_font_file",
                     return_value=primary_target,
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.font_manager.get_managed_emoji_font_file",
+                    "astrbot_plugin_link_resolver_plus.core.common.font_manager.get_managed_emoji_font_file",
                     return_value=emoji_target,
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.font_manager.httpx.stream",
+                    "astrbot_plugin_link_resolver_plus.core.common.font_manager.httpx.stream",
                     side_effect=fake_stream,
                 ),
             ):
@@ -355,19 +355,19 @@ class TestFontInstall(unittest.TestCase):
 
             with (
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.get_user_font_paths",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.get_user_font_paths",
                     return_value=ManagedFontPaths(primary=user_font, emoji=None),
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.get_managed_font_paths",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.get_managed_font_paths",
                     return_value=ManagedFontPaths(primary=managed_font, emoji=None),
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.managed_fonts_enabled",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.managed_fonts_enabled",
                     return_value=True,
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils._font_path_loadable",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils._font_path_loadable",
                     return_value=True,
                 ),
             ):
@@ -383,19 +383,19 @@ class TestFontInstall(unittest.TestCase):
             with (
                 patch.dict(os.environ, {"WINDIR": str(windows_root)}, clear=False),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.get_user_font_paths",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.get_user_font_paths",
                     return_value=ManagedFontPaths(primary=None, emoji=None),
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.get_managed_font_paths",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.get_managed_font_paths",
                     return_value=ManagedFontPaths(primary=None, emoji=None),
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.managed_fonts_enabled",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.managed_fonts_enabled",
                     return_value=False,
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils._font_path_loadable",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils._font_path_loadable",
                     side_effect=lambda candidate, size: candidate == windows_font,
                 ),
             ):
@@ -409,19 +409,19 @@ class TestFontInstall(unittest.TestCase):
 
             with (
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.get_user_font_paths",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.get_user_font_paths",
                     return_value=ManagedFontPaths(primary=None, emoji=user_font),
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.get_managed_font_paths",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.get_managed_font_paths",
                     return_value=ManagedFontPaths(primary=None, emoji=managed_font),
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils.managed_fonts_enabled",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils.managed_fonts_enabled",
                     return_value=True,
                 ),
                 patch(
-                    "data.plugins.astrbot_plugin_link_resolver.core.common.card_renderer.utils._emoji_font_path_renders",
+                    "astrbot_plugin_link_resolver_plus.core.common.card_renderer.utils._emoji_font_path_renders",
                     return_value=True,
                 ),
             ):

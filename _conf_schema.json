@@ -26,7 +26,8 @@
             "Pixiv",
             "Iwara",
             "网易云",
-            "NGA"
+            "NGA",
+            "通用解析"
         ],
         "default": [
             "B站",
@@ -306,6 +307,12 @@
         "description": "小红书设置",
         "type": "object",
         "items": {
+            "cookies": {
+                "description": "小红书Cookies",
+                "type": "string",
+                "hint": "可选，支持请求头 Cookie 字符串或导出的 JSON 数组。管理员也可私聊发送「扫码登录小红书」。扫码优先；「清除小红书扫码」后恢复此处配置，留空则使用游客模式。",
+                "default": ""
+            },
             "max_media": {
                 "description": "小红书最多发送媒体数",
                 "type": "int",
@@ -620,8 +627,8 @@
                     "remote_worker_url": {
                         "description": "远程算力节点地址",
                         "type": "string",
-                        "hint": "PC 算力节点的访问地址，例如 http://192.168.1.100:8899",
-                        "default": "http://192.168.1.100:8899"
+                        "hint": "PC 算力节点的访问地址，例如 http://worker.example:8899，请填写自己的节点地址",
+                        "default": ""
                     },
                     "remote_worker_token": {
                         "description": "远程访问 Token 密钥 (可选)",
@@ -854,6 +861,50 @@
                 "description": "用户 QQ 号列表",
                 "type": "list",
                 "hint": "私聊用户的 QQ 号(纯数字字符串)。例如: 123456789。",
+                "default": []
+            }
+        }
+    },
+    "generic_settings": {
+        "description": "通用站点设置(yt-dlp)",
+        "type": "object",
+        "items": {
+            "max_height": {
+                "description": "最高下载分辨率",
+                "type": "string",
+                "hint": "通用站点下载高度上限; 原画不设上限, 仍受大小限制.",
+                "default": "720P",
+                "options": [
+                    "原画 (最高画质)",
+                    "1080P",
+                    "720P",
+                    "480P"
+                ]
+            },
+            "max_duration_seconds": {
+                "description": "最大视频时长(秒)",
+                "type": "int",
+                "hint": "超过此时长不下载; 0 为不限.",
+                "default": 300,
+                "min": 0,
+                "max": 86400
+            },
+            "merge_send": {
+                "description": "通用站点合并发送",
+                "type": "bool",
+                "hint": "合并发送标题、作者和视频; 关闭则只发视频.",
+                "default": false
+            },
+            "cookies": {
+                "description": "通用站点 Cookies",
+                "type": "string",
+                "hint": "可选. 粘贴完整 Netscape cookies.txt(可包含多个站点的 cookie, yt-dlp 只会发送域名匹配的部分), 用于 Reddit/西瓜视频/Vimeo 等需要登录的站点. 不要粘贴 k=v;... 请求头.",
+                "default": ""
+            },
+            "blocked_domains": {
+                "description": "排除的域名(黑名单)",
+                "type": "list",
+                "hint": "这些域名及其子域名不会被通用解析处理, 每行一个域名. 默认为空. 已有专用解析器的平台(B站/抖音/小红书/微博/X/YouTube)始终被排除.",
                 "default": []
             }
         }

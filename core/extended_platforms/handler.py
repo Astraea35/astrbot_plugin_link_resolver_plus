@@ -62,14 +62,15 @@ class ExtendedPlatformsMixin:
         urls: list[str],
         *,
         is_from_card: bool,
-    ) -> None:
+    ) -> bool:
         for url in urls:
             platform = find_extended_platform(url)
             if platform is None or not self._is_extended_platform_enabled(platform):
                 continue
             with record_media(self, event, platform.key) as task, bind_task(task):
                 await self._process_extended_url(event, platform, url, is_from_card)
-            return
+            return True
+        return False
 
     def _is_extended_platform_enabled(self, platform: ExtendedPlatform) -> bool:
         return platform.label in getattr(self, 'enabled_platforms', set())

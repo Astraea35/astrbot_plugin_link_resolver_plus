@@ -5,11 +5,12 @@ import shutil
 from pathlib import Path
 
 DEFAULT_CONFIG_FILE = Path(__file__).parent / "config.json"
+PROGRAM_FILES = Path(os.environ.get("ProgramFiles", "C:/Program Files"))
 
 
 def auto_detect_upscayl_bin() -> str:
     standard_paths = [
-        Path("C:/Program Files/Upscayl/resources/bin/upscayl-bin.exe"),
+        PROGRAM_FILES / "Upscayl/resources/bin/upscayl-bin.exe",
         Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Upscayl" / "resources" / "bin" / "upscayl-bin.exe",
     ]
     for p in standard_paths:
@@ -20,7 +21,7 @@ def auto_detect_upscayl_bin() -> str:
 
 def auto_detect_upscayl_models() -> str:
     standard_paths = [
-        Path("C:/Program Files/Upscayl/resources/models"),
+        PROGRAM_FILES / "Upscayl/resources/models",
         Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Upscayl" / "resources" / "models",
     ]
     for p in standard_paths:
@@ -31,8 +32,7 @@ def auto_detect_upscayl_models() -> str:
 
 def auto_detect_ffmpeg_bin() -> str:
     candidates = [
-        Path("C:/ruanjian/ffmpeg/bin/ffmpeg.exe"),
-        Path("C:/Program Files/ffmpeg/bin/ffmpeg.exe"),
+        PROGRAM_FILES / "ffmpeg/bin/ffmpeg.exe",
     ]
     for c in candidates:
         if c.is_file():

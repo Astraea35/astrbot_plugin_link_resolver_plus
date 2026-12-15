@@ -13,11 +13,11 @@ class RemoteWorkerClient:
 
     @property
     def is_enabled(self) -> bool:
-        return bool(getattr(self.plugin, "remote_worker_enabled", False))
+        return bool(getattr(self.plugin, "remote_worker_enabled", False) and self.worker_url)
 
     @property
     def worker_url(self) -> str:
-        url = str(getattr(self.plugin, "remote_worker_url", "http://192.168.1.100:8899")).strip()
+        url = str(getattr(self.plugin, "remote_worker_url", "")).strip()
         return url.rstrip("/")
 
     @property

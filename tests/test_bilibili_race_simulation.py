@@ -2,7 +2,7 @@
 
 Run inside AstrBot container:
     cd /AstrBot
-    python /AstrBot/data/plugins/astrbot_plugin_link_resolver/tests/test_bilibili_race_simulation.py -v
+    python /AstrBot/data/plugins/astrbot_plugin_link_resolver_plus/tests/test_bilibili_race_simulation.py -v
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ for candidate in Path(__file__).resolve().parents:
             sys.path.insert(0, root_path)
         break
 
-from data.plugins.astrbot_plugin_link_resolver.core.bilibili import handler as bili_handler
-from data.plugins.astrbot_plugin_link_resolver.core.bilibili.handler import BilibiliMixin
+from astrbot_plugin_link_resolver_plus.core.bilibili import handler as bili_handler
+from astrbot_plugin_link_resolver_plus.core.bilibili.handler import BilibiliMixin
 
 
 class _DummyHarness(BilibiliMixin):

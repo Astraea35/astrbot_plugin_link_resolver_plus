@@ -16,7 +16,7 @@ for candidate in Path(__file__).resolve().parents:
             sys.path.insert(0, root_path)
         break
 
-from data.plugins.astrbot_plugin_link_resolver.core.bilibili.handler import (
+from astrbot_plugin_link_resolver_plus.core.bilibili.handler import (
     BILI_MESSAGE_PATTERN,
     BilibiliMixin,
 )

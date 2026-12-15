@@ -2,7 +2,7 @@
 
 Run inside AstrBot container:
     cd /AstrBot
-    python /AstrBot/data/plugins/astrbot_plugin_link_resolver/tests/test_merge_forward_video_service.py -v
+    python /AstrBot/data/plugins/astrbot_plugin_link_resolver_plus/tests/test_merge_forward_video_service.py -v
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ for candidate in Path(__file__).resolve().parents:
 
 from astrbot.api.message_components import Image, Video
 
-from data.plugins.astrbot_plugin_link_resolver.main import LinkResolver
+from astrbot_plugin_link_resolver_plus.main import LinkResolver
 
 
 class TestMergeForwardVideoService(unittest.IsolatedAsyncioTestCase):

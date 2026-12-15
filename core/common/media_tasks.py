@@ -19,7 +19,7 @@ from .exceptions import SizeLimitExceeded
 
 PLATFORMS = {
     "xhs": "小红书", "bili": "B站", "douyin": "抖音", "weibo": "微博",
-    "twitter": "X", "image_tool": "图片工具",
+    "twitter": "X", "generic": "通用解析", "image_tool": "图片工具",
     **{platform.key: platform.label for platform in EXTENDED_PLATFORMS},
 }
 STAGES = {

@@ -44,7 +44,7 @@ async def test_tool_download_uses_nas_proxy_without_environment_fallback(monkeyp
     factory = Mock(return_value=manager)
     monkeypatch.setattr(httpx, "AsyncClient", factory)
     tool = ImageToolMixin()
-    tool.download_proxy = "http://192.168.1.34:7890"
+    tool.download_proxy = "http://proxy.example.invalid:8080"
     tool._get_config_value = lambda key, default: default
     tool._image_tool_cache_dir = lambda: tmp_path
     path = await tool._download_tool_image("https://example.com/image.png")

@@ -3,7 +3,7 @@
 
 Run inside AstrBot container:
     cd /AstrBot
-    python /AstrBot/data/plugins/astrbot_plugin_link_resolver/tests/test_weibo_extractor.py -v
+    python /AstrBot/data/plugins/astrbot_plugin_link_resolver_plus/tests/test_weibo_extractor.py -v
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ for candidate in Path(__file__).resolve().parents:
             sys.path.insert(0, root_path)
         break
 
-from data.plugins.astrbot_plugin_link_resolver.core.weibo import (
+from astrbot_plugin_link_resolver_plus.core.weibo import (
     WEIBO_MESSAGE_PATTERN,
     WeiboExtractor,
     extract_weibo_links,

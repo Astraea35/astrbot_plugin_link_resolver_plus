@@ -3,7 +3,7 @@
 
 Run inside AstrBot container:
     cd /AstrBot
-    python /AstrBot/data/plugins/astrbot_plugin_link_resolver/tests/test_summary_mode.py -v
+    python /AstrBot/data/plugins/astrbot_plugin_link_resolver_plus/tests/test_summary_mode.py -v
 """
 
 from __future__ import annotations
@@ -23,18 +23,19 @@ for candidate in Path(__file__).resolve().parents:
             sys.path.insert(0, root_path)
         break
 
-from astrbot.api.message_components import Image, Plain
-from data.plugins.astrbot_plugin_link_resolver.core.bilibili.handler import (
+from astrbot.api.message_components import Image, Plain, Video
+from astrbot_plugin_link_resolver_plus.core.common.base_mixin import BaseUtilsMixin
+from astrbot_plugin_link_resolver_plus.core.bilibili.handler import (
     BilibiliMixin,
     VideoRef,
 )
-from data.plugins.astrbot_plugin_link_resolver.core.douyin import DouyinResult
-from data.plugins.astrbot_plugin_link_resolver.core.douyin.handler import DouyinMixin
-from data.plugins.astrbot_plugin_link_resolver.core.xiaohongshu import XiaohongshuResult
-from data.plugins.astrbot_plugin_link_resolver.core.xiaohongshu.handler import (
+from astrbot_plugin_link_resolver_plus.core.douyin import DouyinResult
+from astrbot_plugin_link_resolver_plus.core.douyin.handler import DouyinMixin
+from astrbot_plugin_link_resolver_plus.core.xiaohongshu import XiaohongshuResult
+from astrbot_plugin_link_resolver_plus.core.xiaohongshu.handler import (
     XiaohongshuMixin,
 )
-from data.plugins.astrbot_plugin_link_resolver.main import LinkResolver
+from astrbot_plugin_link_resolver_plus.main import LinkResolver
 
 
 class DummyEvent:
@@ -125,6 +126,7 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
 
             plugin = SimpleNamespace(
                 douyin_enabled=True,
+                douyin_enable_ai_upscale=False,
                 douyin_summary_mode="文字摘要",
                 douyin_render_card=False,
                 douyin_merge_send=False,
@@ -161,6 +163,7 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
                 _get_merge_sender_uin=lambda event: "10001",
                 cleanup_files=AsyncMock(),
             )
+            plugin._process_image_file = BaseUtilsMixin._process_image_file.__get__(plugin)
             plugin._format_count = DouyinMixin._format_count.__get__(
                 plugin, DouyinMixin
             )
@@ -171,8 +174,9 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
             await DouyinMixin._process_douyin(plugin, event, original_link)
 
         plugin._render_douyin_card.assert_not_awaited()
-        self.assertEqual(len(event.sent), 1)
-        nodes = event.sent[0].chain[0]
+        self.assertEqual(len(event.sent), 2)
+        self.assertIn("原始画质", event.sent[0].chain[0].text)
+        nodes = event.sent[1].chain[0]
         first_component = nodes.nodes[0].content[0]
         self.assertIsInstance(first_component, Plain)
         self.assertIn("🎵 抖音", first_component.text)
@@ -237,6 +241,7 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
                 _get_merge_sender_uin=lambda event: "10001",
                 cleanup_files=AsyncMock(),
             )
+            plugin._process_image_file = BaseUtilsMixin._process_image_file.__get__(plugin)
             plugin._format_count = DouyinMixin._format_count.__get__(
                 plugin, DouyinMixin
             )
@@ -277,7 +282,7 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
                 _refresh_config=lambda: None,
                 _send_reaction_emoji=AsyncMock(),
                 _download_douyin_video=AsyncMock(return_value=video_path),
-                _video_component_from_path=AsyncMock(return_value=object()),
+                _video_component_from_path=AsyncMock(return_value=Video.fromFileSystem(str(video_path))),
                 _prepare_component_for_merge_send=AsyncMock(
                     side_effect=lambda component: component
                 ),
@@ -366,14 +371,15 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
                             file_ids=[],
                             video_url=None,
                             cover_url=None,
-                            source_url="https://www.xiaohongshu.com/explore/abc123?xsec_token=demo",
+                            source_url="https://www.xiaohongshu.com/explore/abc123",
                             note_id="abc123",
                         )
                     )
                 ),
                 _refresh_config=lambda: None,
                 _send_reaction_emoji=AsyncMock(),
-                _download_xhs_image=AsyncMock(return_value=image_path),
+                _download_xhs_image_with_fallback=AsyncMock(return_value=image_path),
+                _post_process_xhs_image=AsyncMock(return_value=(image_path, None, False, "未检测", None, None, {})),
                 _download_xhs_video=AsyncMock(),
                 _render_xhs_card=AsyncMock(),
                 _prepare_component_for_merge_send=AsyncMock(
@@ -392,9 +398,10 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
                 results.append(result)
 
         plugin._render_xhs_card.assert_not_awaited()
-        self.assertEqual(len(results), 2)
+        self.assertEqual(len(results), 3)
+        self.assertIn("原始画质", results.pop(0)[0].text)
         self.assertIsInstance(results[0][0], Plain)
-        self.assertIn("🍠 小红书", results[0][0].text)
+        self.assertIn("📕 小红书", results[0][0].text)
         self.assertIn("正文：完整正文内容", results[0][0].text)
         self.assertIn("媒体：图片 1 张", results[0][0].text)
         self.assertIn(
@@ -453,7 +460,7 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
                 ),
                 _download_video=AsyncMock(return_value=(video_path, "1080P")),
                 _assert_video_file_ready=lambda path, *_: path.stat().st_size,
-                _video_component_from_path=AsyncMock(return_value=object()),
+                _video_component_from_path=AsyncMock(return_value=Video.fromFileSystem(str(video_path))),
                 _render_bili_card=AsyncMock(),
                 _prepare_component_for_merge_send=AsyncMock(
                     side_effect=lambda component: component
@@ -469,7 +476,7 @@ class TestSummaryModeHandlers(unittest.IsolatedAsyncioTestCase):
             )
 
             with patch(
-                "data.plugins.astrbot_plugin_link_resolver.core.bilibili.handler.video.Video",
+                "astrbot_plugin_link_resolver_plus.core.bilibili.handler.video.Video",
                 return_value=object(),
             ):
                 await BilibiliMixin._process_bili_video(
